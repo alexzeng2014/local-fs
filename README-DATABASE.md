@@ -2,6 +2,10 @@
 
 这是 [quiet-md](https://github.com/s1dashu/quiet-md) 的**只保留多维表格**版本：启动后直接是一个数据库窗口，没有笔记库、编辑器、白板和其他功能。
 
+- 仓库：<https://github.com/alexzeng2014/quiet-md-database>
+- Windows 版下载（x64）：<https://github.com/alexzeng2014/quiet-md-database/releases/latest>
+- 本地源码保留了完整上游历史（`upstream-history` 分支）；`main` 是发布用的单次快照提交。
+
 它打开的仍然是普通的 Quiet.md `.sqlite` 文件，格式不变，改动直接写回原文件，别的程序（包括原版 Quiet.md 和 sqlite3）照样能读。
 
 ## 运行
