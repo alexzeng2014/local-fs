@@ -140,6 +140,19 @@ impl BaseState {
     }
 }
 
+/// A CSV or TSV file's text: UTF-8 (BOM and all), else GBK — what Excel writes on Chinese
+/// Windows. Large files are refused.
+fn read_csv_text(path: &Path) -> std::io::Result<String> {
+    const LIMIT: u64 = 32 * 1024 * 1024;
+    if std::fs::metadata(path)?.len() > LIMIT { return Err(std::io::Error::other("文件超过 32 MB")); }
+    let bytes = std::fs::read(path)?;
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    Ok(match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => { let (s, _, _) = encoding_rs::GBK.decode(bytes); s.into_owned() }
+    })
+}
+
 /// The file at `path` was replaced (a version restored): an open view reads it again.
 pub fn reload(path: &Path, cx: &mut App) {
     if let Some(s) = cx.default_global::<Hub>().0.get(path).and_then(|w| w.upgrade()) { s.update(cx, |s, cx| s.refresh(cx)); }
@@ -480,6 +493,29 @@ impl TableView {
         let id = self.edit(cx, |d| d.add_table(&name));
         self.show_table(id, window, cx);
         self.begin_rename(Rename::Table(id), window, cx);
+    }
+
+    /// 导入 CSV…: the file becomes a new table of this database (columns guessed from its
+    /// cells), shown at once.
+    pub(crate) fn import_csv_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(crate::settings::tr("导入 CSV", "Import CSV").into()),
+            extensions: Some(vec!["csv".into(), "tsv".into()]),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let text = match read_csv_text(&path) {
+                Ok(text) => text,
+                Err(e) => { crate::logging::write(&format!("csv import failed {:?}: {e}", path)); return }
+            };
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or(crate::settings::text("数据表")).to_string();
+            let _ = this.update_in(cx, |v, window, cx| if let Some(id) = v.edit(cx, |d| d.import_csv(&name, &text)) { v.show_table(id, window, cx); });
+        })
+        .detach();
     }
 
     /// Delete a table (not the last): the tab goes, and the first table shows.

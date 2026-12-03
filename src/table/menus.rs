@@ -94,12 +94,21 @@ pub(crate) fn table_tabs(v: &TableView, base: &Base, t: &Table, cx: &Context<Tab
                 else { div().max_w(px(180.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(if on { Theme::primary() } else { Theme::text() }).when(on, |d| d.font_weight(FontWeight::MEDIUM)).child(ui_text(tbl.name.clone())).into_any_element() })
             .when(on && !renaming, |d| d.child(div().id("tb-table-more").flex_none().size(px(20.)).rounded(px(4.)).flex().items_center().justify_center().hover(|s| s.bg(Theme::fill_hover_strong()))
                 .child(icon("chevron-down", 12., Theme::text_caption()))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); v.open_popup(point(ev.position.x - px(8.), ev.position.y + px(12.)), Popup::TableMenu(id), cx); }))))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    // the tab bar is at the bottom: the menu opens upward from it, as 飞书's does
+                    v.open_popup(point(ev.position.x - px(8.), ev.position.y - px(6.)), Popup::TableMenu(id), cx);
+                    v.popup_corner = Some(Anchor::BottomLeft);
+                }))))
             .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
                 if v.rename.is_some() { return; }
                 if ev.click_count() >= 2 { v.begin_rename(Rename::Table(id), window, cx); } else { v.show_table(id, window, cx); }
             }))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |v, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); v.open_popup(point(ev.position.x, ev.position.y), Popup::TableMenu(id), cx); })));
+            .on_mouse_down(MouseButton::Right, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                v.open_popup(point(ev.position.x, ev.position.y - px(6.)), Popup::TableMenu(id), cx);
+                v.popup_corner = Some(Anchor::BottomLeft);
+            })));
     }
     bar = bar.child(div().flex_1());
     bar = bar.child(icon_button("tb-table-add", "plus", false).tip_above(crate::settings::text("新建数据表"), None).on_click(cx.listener(|v, _, window, cx| v.add_table(window, cx))));
@@ -114,6 +123,7 @@ fn table_menu(v: &TableView, base: &Base, tid: TableId, _pos: Point<Pixels>, cx:
     shell("tb-table-menu", crate::design::menu_w::SM, v.popup_room(), cx)
         .child(menu_item("tb-tm-rename", "pen-line", label("重命名数据表"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.begin_rename(Rename::Table(tid), window, cx); })))
         .child(menu_item("tb-tm-add", "plus", label("新建数据表"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.add_table(window, cx); })))
+        .child(menu_item("tb-tm-import", "table-import", label("导入 CSV…"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.import_csv_file(window, cx); })))
         .child(menu_rule())
         .child(menu_item("tb-tm-del", "bin", format!("{}「{}」", label("删除数据表"), tbl.name), true).disabled(!many)
             .description(if many { String::new() } else { label("文件里至少要有一张数据表") })

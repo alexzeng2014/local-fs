@@ -30,6 +30,8 @@ default-members = [".", "crates/core", "crates/cli"]
 fdl_core = { path = "crates/core" }
 anyhow = "1.0.104"
 async-lock = "3.4"
+# 导入 CSV: an Excel export on Chinese Windows is often GBK, not UTF-8
+encoding_rs = "0.8"
 dirs = "7.0.0"
 gpui = { path = "vendor/zed/crates/gpui" }
 quick-xml = "0.37"

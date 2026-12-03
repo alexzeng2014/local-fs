@@ -341,6 +341,14 @@ impl Doc {
         id
     }
 
+    /// 导入 CSV: the text becomes a new table of this file (its columns' types guessed from
+    /// the cells), named after the file. One undo step.
+    pub fn import_csv(&mut self, name: &str, text: &str) -> Option<TableId> {
+        let table = super::csv::import(&mut self.base, name, text);
+        let (id, at) = (table.id, self.base.tables.len());
+        self.run(vec![BaseOp::InsertTable { at, table: Box::new(table) }]).then_some(id)
+    }
+
     /// Delete a table (not the last); links into it turn to text of what they showed.
     pub fn remove_table(&mut self, tid: TableId) -> bool {
         if self.base.tables.len() <= 1 { return false; }
