@@ -69,12 +69,41 @@ pub(crate) fn bar(v: &TableView, base: &Base, t: &Table, view: &View, cx: &Conte
 fn view_tab(view: &View, vw: &View, cx: &Context<TableView>) -> AnyElement {
     let (vid, on) = (vw.id, vw.id == view.id);
     let glyph = if vw.kind == ViewKind::Grid { "view-grid" } else { "view-list" };
-    div().id(("tb-view", vid)).flex_none().h(px(28.)).px(px(10.)).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_pointer()
+    div().id(("tb-view", vid)).flex_none().h(px(28.)).pl(px(10.)).pr(px(if on { 4. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_pointer()
         .when(on, |d| d.bg(Theme::fill_hover()))
         .when(!on, |d| d.hover(|s| s.bg(Theme::fill_hover())))
         .child(icon(glyph, 14., if on { Theme::primary() } else { Theme::icon() }))
         .child(div().max_w(px(160.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(if on { Theme::text() } else { Theme::text_caption() }).when(on, |d| d.font_weight(FontWeight::MEDIUM)).child(ui_text(vw.name.clone())))
+        // the view shown has its menu: add, copy or delete a view
+        .when(on, |d| d.child(div().id("tb-view-more").flex_none().size(px(18.)).rounded(px(4.)).flex().items_center().justify_center().hover(|s| s.bg(Theme::fill_hover_strong()))
+            .child(icon("chevron-down", 12., Theme::text_caption()))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                v.open_popup(point(ev.position.x - px(10.), ev.position.y + px(12.)), Popup::ViewMenu(vid), cx);
+            }))))
         .on_click(cx.listener(move |v, _, window, cx| v.show_view(vid, window, cx)))
+        .on_mouse_down(MouseButton::Right, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            v.open_popup(point(ev.position.x, ev.position.y), Popup::ViewMenu(vid), cx);
+        }))
+        .into_any_element()
+}
+
+/// A view tab's menu.
+fn view_menu(v: &TableView, t: &Table, vid: ViewId, cx: &Context<TableView>) -> AnyElement {
+    if t.view(vid).is_none() { return div().into_any_element() }
+    let tid = t.id;
+    let only = t.views.len() <= 1;
+    shell("tb-view-menu", crate::design::menu_w::SM, v.popup_room(), cx)
+        .child(menu_item("tb-vm-new", "plus", label("新建视图"), false).on_click(cx.listener(move |v, _, window, cx| {
+            v.popup = None;
+            if let Some(id) = v.edit(cx, |d| d.add_view(tid, ViewKind::Grid, "")) { v.show_view(id, window, cx); }
+        })))
+        .child(menu_item("tb-vm-dup", "copy", label("复制视图"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.duplicate_view(vid, window, cx); })))
+        .child(menu_rule())
+        .child(menu_item("tb-vm-del", "bin", label("删除视图"), true).disabled(only)
+            .description(if only { label("至少要有一个视图") } else { String::new() })
+            .on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.delete_view(vid, window, cx); })))
         .into_any_element()
 }
 
@@ -254,6 +283,7 @@ pub(crate) fn popup(v: &TableView, base: &Base, t: &Table, view: &View, _window:
         Popup::NotePick { rec, field, new } => notes::pick_popup(v, *rec, *field, *new, cx),
         Popup::Panel(panel) => panels::render(v, base, t, view, panel, cx),
         Popup::TableMenu(tid) => table_menu(v, base, *tid, *pos, cx),
+        Popup::ViewMenu(vid) => view_menu(v, t, *vid, cx),
         Popup::More => more_menu(v, cx),
     };
     // hung from its button by the corner `hang` gave; at the pointer, by its top left

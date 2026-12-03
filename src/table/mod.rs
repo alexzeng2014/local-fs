@@ -234,6 +234,8 @@ pub(crate) enum Popup {
     Panel(panels::Panel),
     /// A table tab's menu: rename it, add another, delete it.
     TableMenu(TableId),
+    /// A view tab's menu: add, copy or delete a view.
+    ViewMenu(ViewId),
     /// The 「…」 menu: export, copy as Markdown.
     More,
 }
@@ -482,6 +484,26 @@ impl TableView {
         self.view = vid;
         self.clear_selection();
         self.scroll = point(0., 0.);
+        self.sync(cx);
+        cx.notify();
+    }
+
+    /// 复制视图: a copy right after it, shown.
+    pub(crate) fn duplicate_view(&mut self, vid: ViewId, window: &mut Window, cx: &mut Context<Self>) {
+        let tid = self.table;
+        self.commit_edit(true, window, cx);
+        if let Some(id) = self.edit(cx, |d| d.duplicate_view(tid, vid)) { self.show_view(id, window, cx); }
+    }
+
+    /// 删除视图 (not the last): the first view shows if this one was.
+    pub(crate) fn delete_view(&mut self, vid: ViewId, window: &mut Window, cx: &mut Context<Self>) {
+        let tid = self.table;
+        self.commit_edit(true, window, cx);
+        if !self.edit(cx, |d| d.remove_view(tid, vid)) { return; }
+        if self.view == vid {
+            self.view = self.state.read(cx).doc.base.table(tid).and_then(|t| t.views.first().map(|v| v.id)).unwrap_or(0);
+            self.clear_selection();
+        }
         self.sync(cx);
         cx.notify();
     }

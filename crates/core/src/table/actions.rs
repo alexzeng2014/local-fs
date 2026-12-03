@@ -326,6 +326,13 @@ impl Doc {
         self.run_in(tid, vec![Op::InsertView { at: at + 1, view: v }]).then_some(id)
     }
 
+    /// Delete a view (not the last one).
+    pub fn remove_view(&mut self, tid: TableId, vid: ViewId) -> bool {
+        let Some(t) = self.base.table(tid) else { return false };
+        if t.views.len() <= 1 || t.view(vid).is_none() { return false; }
+        self.run_in(tid, vec![Op::RemoveView(vid)])
+    }
+
     pub fn rename_view(&mut self, tid: TableId, vid: ViewId, name: &str) -> bool {
         let Some(t) = self.base.table(tid) else { return false };
         let name = name.trim();
