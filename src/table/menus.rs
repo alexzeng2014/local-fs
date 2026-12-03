@@ -104,9 +104,12 @@ fn view_menu(v: &TableView, t: &Table, vid: ViewId, cx: &Context<TableView>) -> 
         })))
         .child(menu_item("tb-vm-dup", "copy", label("复制视图"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.duplicate_view(vid, window, cx); })))
         .child(menu_rule())
-        .child(menu_item("tb-vm-del", "bin", label("删除视图"), true).disabled(only)
-            .description(if only { label("至少要有一个视图") } else { String::new() })
-            .on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.delete_view(vid, window, cx); })))
+        .child({
+            // a description makes the row two lines (its icon on the first): only the last-view row has one
+            let mut del = menu_item("tb-vm-del", "bin", label("删除视图"), true).disabled(only);
+            if only { del = del.description(label("至少要有一个视图")); }
+            del.on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.delete_view(vid, window, cx); }))
+        })
         .into_any_element()
 }
 
