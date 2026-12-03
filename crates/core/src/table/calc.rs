@@ -111,7 +111,9 @@ fn lookup(base: &Base, t: &Table, f: &Field) -> Vec<Value> {
     let Some(target) = f.opts.target.and_then(|id| other.field(id)) else { return broken() };
     let index: HashMap<RecId, usize> = other.records.iter().enumerate().map(|(i, r)| (r.id, i)).collect();
     t.records.iter().map(|r| {
-        let Value::Links(ids) = r.get(via.id) else { return Value::Empty };
+        // no link is no records, not a missing value: 计数 shows 0 (as 飞书's does)
+        let none: &[RecId] = &[];
+        let ids: &[RecId] = match r.get(via.id) { Value::Links(ids) => ids, _ => none };
         let found: Vec<&Value> = ids.iter().filter_map(|id| index.get(id)).map(|i| other.records[*i].get(target.id)).collect();
         fold(base, target, &found, f.opts.rollup)
     }).collect()
