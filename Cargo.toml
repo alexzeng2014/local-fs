@@ -9,6 +9,11 @@ authors = ["s1dashu"]
 keywords = ["notes", "markdown", "editor", "gpui", "local-first"]
 categories = ["text-editors"]
 
+# The app this fork ships (package name stays quiet_md for the workspace)
+[[bin]]
+name = "local-fs"
+path = "src/main.rs"
+
 # `devtools`: the FDL_SCRIPT driver for tools/harness (`cargo build --release
 # --features devtools`). Off in release builds: shipped apps cannot be scripted.
 [features]

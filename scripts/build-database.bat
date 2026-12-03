@@ -14,4 +14,4 @@ if errorlevel 1 exit /b 1
 cargo build --release
 if errorlevel 1 exit /b 1
 echo.
-echo Done: target\release\quiet_md.exe
+echo Done: target\release\local-fs.exe

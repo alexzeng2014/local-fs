@@ -1,11 +1,10 @@
 #![recursion_limit = "512"]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
+pub(crate) const APP_ID: &str = "com.localfs.app";
 
 mod app;
 mod agent_connect;
-mod db_app;
 #[cfg(unix)]
 mod big_alloc;
 mod board;
@@ -161,7 +160,7 @@ pub(crate) fn main_window_options(scripted: bool, at: Option<Bounds<Pixels>>, cx
         app_id: Some(crate::APP_ID.into()),
         window_decorations: if cfg!(target_os = "linux") { Some(WindowDecorations::Client) } else { None },
         titlebar: Some(TitlebarOptions {
-            title: Some("Quiet".into()),
+            title: Some("local-fs".into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
             traffic_light_position: Some(crate::focus::lights_at()),
         }),
@@ -213,8 +212,6 @@ fn start(existed: bool, scripted: bool, opening: impl FnOnce() -> fdl_core::top_
     // The web build has no global shortcut to register; a scripted run takes ⌘⇧N but registers none.
     if !cfg!(target_family = "wasm") { quick_note::install(cx, !scripted); }
     app::set_menus(cx);
-    update::init(cx);
-    usage::init(cx);
     devtools::before_windows();
     // Started to open Markdown files: they may all be outside the library, each in a window of its own (#523).
     if incoming.only_markdown() { open_main_window_for_files(scripted, cx) } else { open_main_window(scripted, None, cx) }
@@ -284,15 +281,7 @@ fn main() {
     let seed = (fixed || !existed) && (!scripted || selftest::active());
     let first = !existed && !scripted && !fixed;
     let chinese = seed && settings::prefs().lang() == settings::Lang::Zh;
-    // 数据库 only (`QUIET_MD_FULL=1` brings the whole app back): the window opens on one
-    // `.sqlite` 多维表格 — the one on the command line, else the one opened last —
-    // and nothing of the library, notes or boards is started at all.
-    let db_only = std::env::var_os("QUIET_MD_FULL").is_none();
-    let db_path = std::env::args_os()
-        .skip(1)
-        .map(std::path::PathBuf::from)
-        .find(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("sqlite")));
-    let opening = (!db_only).then(|| std::thread::spawn(move || {
+    let opening = std::thread::spawn(move || {
         if seed && let Err(err) = guides::initialize(&root, chinese) {
             logging::fatal(&format!("无法初始化文档库 / Could not set up the library at {}", root.display()), &err);
         }
@@ -300,7 +289,7 @@ fn main() {
         // First launch's library is a top-level folder even beside a list older builds left.
         if first { let _ = tops.add(&root); }
         tops
-    }));
+    });
     let app = gpui_platform::application().with_assets(assets::Assets);
     // Markdown files opened from the Finder or the command line are edited in place.
     let incoming = local_files::Incoming::from_args();
@@ -309,26 +298,18 @@ fn main() {
     // macOS keeps running after ⌘W closes the last window (quick notes stay
     // available); clicking the Dock icon then brings the main window back.
     // A file opened from the Finder may come with the reopen: a moment later it has its window (#523).
-    app.on_reopen(move |cx| {
-        cx.spawn(async move |cx| {
+    app.on_reopen(|cx| {
+        cx.spawn(async |cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-            cx.update(move |cx| if cx.windows().is_empty() {
-                if db_only { db_app::run(None, cx) } else { open_main_window(false, None, cx) }
-            });
+            cx.update(|cx| if cx.windows().is_empty() { open_main_window(false, None, cx) });
         }).detach();
     });
     app.run(move |cx: &mut App| {
         #[cfg(target_os = "macos")]
         set_app_icon();
         init_app(cx);
-        if db_only {
-            db_app::run(db_path.clone(), cx);
-            cx.on_window_closed(|cx, _| if cx.windows().is_empty() { cx.quit() }).detach();
-            cx.activate(true);
-            return;
-        }
         let quick_enabled = !scripted;
-        start(existed, scripted, move || opening.unwrap().join().unwrap_or_else(|e| std::panic::resume_unwind(e)), incoming, cx);
+        start(existed, scripted, move || opening.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), incoming, cx);
         cx.on_window_closed(move |cx, _| {
             if (!quick_enabled || !cfg!(target_os = "macos")) && cx.windows().is_empty() {
                 cx.quit();

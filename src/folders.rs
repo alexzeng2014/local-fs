@@ -5,7 +5,7 @@ use gpui::{prelude::FluentBuilder, *};
 
 /// What a 新建 row makes.
 #[derive(Clone, Copy)]
-enum Make { Doc, Markdown, Table, Board, Folder }
+enum Make { Doc, Table, Folder }
 
 /// The 新建 menu's keyboard and its 导入 submenu (`render_create_menu`), afresh each time it opens.
 #[derive(Default)]
@@ -281,10 +281,7 @@ impl Workspace {
     fn create_list() -> Vec<(&'static str, &'static str, &'static str, Make)> {
         vec![
             ("create-document", "doc", tr("文档", "Document"), Make::Doc),
-            ("create-markdown", "markdown", "Markdown", Make::Markdown),
-            // 数据库 above 画板 (the maintainer, 2026-11-25: the more finished of the two first).
             ("create-table", "datatable", crate::settings::text("数据库"), Make::Table),
-            ("create-board", "board", crate::settings::text("画板"), Make::Board),
             ("create-folder", "folder", tr("文件夹", "Folder"), Make::Folder),
         ]
     }
@@ -294,9 +291,7 @@ impl Workspace {
         (self.row_menu, self.create_menu) = (None, None);
         match make {
             Make::Doc => self.create_doc(false, parent, window, cx),
-            Make::Markdown => self.create_doc(true, parent, window, cx),
             Make::Table => self.create_table(parent, window, cx),
-            Make::Board => self.create_board(parent, window, cx),
             Make::Folder => self.new_folder(parent, window, cx),
         }
     }

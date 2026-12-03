@@ -57,7 +57,7 @@ END
     std::fs::write(&source, rc).unwrap();
     let status = std::process::Command::new("rc.exe").arg("/nologo").arg("/fo").arg(&resource).arg(&source).status().expect("Windows SDK rc.exe is required; build from a Visual Studio developer shell");
     assert!(status.success(), "Windows resource compilation failed");
-    println!("cargo:rustc-link-arg-bin=quiet_md={}", resource.display());
+    println!("cargo:rustc-link-arg-bin=local-fs={}", resource.display());
 }
 
 /// Files under assets/ the binary never reads: source art, the preview's dev

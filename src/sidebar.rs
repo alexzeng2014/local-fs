@@ -818,11 +818,6 @@ impl Workspace {
                     .open(m.sub)
                     .on_hover(set_sub(true)),
             )
-            .when(convertible, |d| d.child(
-                item("rm-convert", if markdown { "doc" } else { "doc-md" }, if markdown { crate::settings::tr("转换为 Quiet 文档", "Convert to Quiet Document") } else { crate::settings::tr("转换为 Markdown", "Convert to Markdown") })
-                    .on_hover(set_sub(false))
-                    .on_click(cx.listener(move |w, _, window, cx| w.ask_convert(&conv, !markdown, window, cx))),
-            ))
             .child(
                 item("rm-rename", "pen-line", crate::settings::text("重命名"))
                     .on_hover(set_sub(false))
