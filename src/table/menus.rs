@@ -79,12 +79,15 @@ fn view_tab(view: &View, vw: &View, cx: &Context<TableView>) -> AnyElement {
             .child(icon("chevron-down", 12., Theme::text_caption()))
             .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                v.open_popup(point(ev.position.x - px(10.), ev.position.y + px(12.)), Popup::ViewMenu(vid), cx);
+                // the menu hangs from the chevron, its right edge on it: under the tab, out of the toolbar
+                v.open_popup(point(ev.position.x, ev.position.y + px(8.)), Popup::ViewMenu(vid), cx);
+                v.popup_corner = Some(Anchor::TopRight);
             }))))
         .on_click(cx.listener(move |v, _, window, cx| v.show_view(vid, window, cx)))
         .on_mouse_down(MouseButton::Right, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
             v.open_popup(point(ev.position.x, ev.position.y), Popup::ViewMenu(vid), cx);
+            v.popup_corner = Some(Anchor::TopRight);
         }))
         .into_any_element()
 }
