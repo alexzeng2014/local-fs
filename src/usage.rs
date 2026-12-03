@@ -21,13 +21,17 @@ const KEEP: usize = 31;
 
 fn file() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("QUIET_APP_TELEMETRY_FILE") { return Some(PathBuf::from(p)); }
-    Some(dirs::data_local_dir()?.join("quiet-md").join("app-usage.json"))
+    Some(dirs::data_local_dir()?.join("local-fs").join("app-usage.json"))
 }
 
 fn url() -> String { std::env::var("QUIET_TELEMETRY_URL").map(|u| u.replace("/v1/cli", "/v1/app")).unwrap_or_else(|_| URL.to_string()) }
 
 /// Whether this run may count: the switch on, and a real copy in real use.
+/// local-fs: anonymous usage counting is off for good; nothing is written or sent.
+const DISABLED: bool = true;
+
 pub(crate) fn on() -> bool {
+    if DISABLED { return false }
     let set = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"));
     if set("DO_NOT_TRACK") || set("QUIET_NO_TELEMETRY") || set("CI") { return false }
     // Scripted runs and test libraries (harness, self-test, screenshots), development

@@ -5,7 +5,8 @@
 - 保留原版的**侧栏**、文件夹和**文档**（DocxXML 富文本文档）编辑功能；
 - 保留并升级**数据库**（多维表格）：多表标签、视图标签、关联、按条件查找引用、CSV 导入；
 - 去掉了**画板**和 **Markdown 文件**：新建菜单里没有它们，库里已有的画板和 `.md` 文件也不再显示；
-- 换成了 local-fs 的名字和图标。
+- 换成了 local-fs 的名字和图标；
+- **和原版完全分开**：自己的设置、缓存、日志和文件夹列表，自己的文档库（首次启动在「文档」里新建一个空的 `local-fs`），不读原版的 `QUIET_MD_HOME`。
 
 - 仓库：<https://github.com/alexzeng2014/local-fs>
 - Windows 版下载（x64）：<https://github.com/alexzeng2014/local-fs/releases/latest>
@@ -17,7 +18,12 @@
 target\release\local-fs.exe
 ```
 
-打开后就是原来的文档库：左侧是侧栏，里面是电脑上的真实文件夹。
+打开后是 local-fs 自己的文档库：左侧是侧栏，里面是电脑上的真实文件夹。
+
+- 应用数据（设置、缓存、日志、文件夹列表）在 `%LOCALAPPDATA%\local-fs`；
+- 默认文档库是 `文档\local-fs`，第一次启动自动建好，是空的；
+- 想用原来的文档：在侧栏「添加文件夹」里把那个文件夹加进来，或者把文件复制进 `文档\local-fs`。原版 Quiet.md 的数据不会被改动。
+- 如果要有意指定别的库，用 `LOCAL_FS_HOME` / `LOCAL_FS_FOLDERS`（不认原版的 `QUIET_MD_HOME`）。
 
 - 「新建」菜单里只有**文档**、**数据库**和**文件夹**。
 - 打开一个 `.sqlite` 数据库，底部是文件里所有数据表的标签；当前表的标签菜单里可以重命名、新建、**导入 CSV**、删除。
@@ -44,7 +50,9 @@ scripts\build-database.bat
 
 ## 相对原版的改动
 
-- `src/main.rs`：启动回到原版的文档库；应用名、窗口标题、应用 ID 改为 local-fs；关闭上游更新检查和匿名统计。
+- `src/main.rs`：启动是 local-fs 自己的库（第一次在 `文档\local-fs` 建一个空的）；应用名、窗口标题、应用 ID 改为 local-fs；忽略原版的 `QUIET_MD_HOME`；不再写入上游的开始指南。
+- `src/update.rs`、`src/usage.rs`：更新与匿名统计的硬开关（`DISABLED`），连检查和下载入口都直接返回，不可能更新成原版 Quiet。
+- 存储路径：设置、缓存、日志、`folders.json`、`library.json`、恢复副本、字体缓存都从 `quiet-md` 改到 `local-fs`。
 - `src/entries.rs`：列表里不显示画板和 Markdown 文件。
 - `src/folders.rs`：新建菜单去掉 Markdown 和画板。
 - `src/editor/menus.rs`：文档里的「画板」块不再提供。

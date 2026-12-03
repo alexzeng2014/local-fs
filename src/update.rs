@@ -103,7 +103,12 @@ fn backoff(failures: u32) -> Duration {
 }
 
 /// Starts the periodic check, and shows a package an earlier launch staged.
+/// local-fs: updates are off for good. The only builds for this app are the fork's own,
+/// so the upstream Quiet feed must never check, download or install anything here.
+const DISABLED: bool = true;
+
 pub fn init(cx: &mut App) {
+    if DISABLED { return }
     cx.set_global(Updater { state: State::Idle, last: None, next: None, failures: 0, busy: false, forced: None, policy_last: None, policy_busy: false });
     let staged = cx.background_executor().spawn(async { if !supported() { return None } tidy(); staged() });
     cx.spawn(async move |cx| {
@@ -138,6 +143,7 @@ fn due(cx: &App) -> bool {
 /// hour old, so a copy left open learns of a release within hours, not 12.
 /// Not while failures back off: the timer has those.
 pub fn check_if_stale(cx: &mut App) {
+    if DISABLED { return }
     let Some(u) = cx.try_global::<Updater>() else { return };
     // Before the first check (10s after launch) the timer has it.
     if !crate::settings::prefs().auto_update || u.busy || u.failures > 0 || u.last.is_none_or(|t| t.elapsed() < Duration::from_secs(3600)) { return }
@@ -148,6 +154,7 @@ pub fn check_if_stale(cx: &mut App) {
 /// `manual` (检查更新…) also reports failures and an up-to-date copy and goes
 /// ahead on a metered connection; the automatic check says nothing at all.
 pub fn check(manual: bool, cx: &mut App) {
+    if DISABLED { return }
     match state(cx) {
         State::Checking | State::Downloading(_) | State::Installing(_) => return,
         // A staged package waits for its pill; the automatic check still looks for a newer one.
@@ -203,6 +210,7 @@ pub fn progress(m: &Manifest) -> f32 {
 
 /// Downloads and verifies the version on offer (关于's 下载更新, a required update).
 pub fn download(cx: &mut App) {
+    if DISABLED { return }
     let State::Available(m) = state(cx) else { return };
     fetch(m, true, cx);
 }
@@ -247,6 +255,7 @@ fn fetch(m: Manifest, manual: bool, cx: &mut App) {
 /// process has exited, then quits (asking first if a document did not save).
 /// A failure says so in a toast with the way round it: the website.
 pub fn install(cx: &mut App) {
+    if DISABLED { return }
     let State::Ready(m, path) = state(cx) else { return };
     match start_installer(&path) {
         // After the click's window update: the quit asks every window to save.
@@ -447,6 +456,7 @@ fn fetch_required() -> Result<Required, Error> {
 /// ([`blocking`]), else a banner at the foot of the window that leaves the
 /// notes usable (downloading, offline, a failed download or install).
 pub fn prompt(window: &mut Window, cx: &mut Context<crate::app::Workspace>) -> Option<AnyElement> {
+    if DISABLED { return None }
     use crate::{settings::tr, theme::{self, craft}, ui};
     use crate::design::{Button, ButtonSize, Dialog, Popover, color, scrim};
     let f = forced(cx)?;
@@ -582,7 +592,7 @@ fn updates_dir() -> PathBuf {
     if let Some((_, dir)) = REDIRECT.get() { return dir.clone() }
     let base = dirs::cache_dir().unwrap_or_else(fdl_core::vfs::temp_dir);
     if cfg!(target_os = "macos") { base.join("com.s1dashu.quietmd").join("updates") }
-    else { base.join("quiet.md").join("updates") }
+    else { base.join("local-fs").join("updates") }
 }
 
 /// This process's partial download: copies running side by side never write

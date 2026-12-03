@@ -253,6 +253,20 @@ fn main() { web::main() }
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
+    // local-fs is its own app: Quiet's environment (QUIET_MD_HOME, set for the
+    // installed Quiet.md) must not point it at Quiet's library. `LOCAL_FS_HOME`
+    // and `LOCAL_FS_FOLDERS` say the same for this app.
+    // SAFETY: before any thread is started.
+    unsafe {
+        match std::env::var_os("LOCAL_FS_HOME") {
+            Some(h) => std::env::set_var("QUIET_MD_HOME", h),
+            None => std::env::remove_var("QUIET_MD_HOME"),
+        }
+        match std::env::var_os("LOCAL_FS_FOLDERS") {
+            Some(f) => std::env::set_var("QUIET_MD_FOLDERS", f),
+            None => std::env::remove_var("QUIET_MD_FOLDERS"),
+        }
+    }
     // `--self-test`: runs the built-in release checks in launches of its own.
     if let Some(code) = selftest::command() { std::process::exit(code) }
     logging::init();
@@ -272,22 +286,16 @@ fn main() {
     // library builds before it used means this computer has been here
     // before, and can show 更新日志.
     let existed = (!fixed && fdl_core::vfs::PathExt::fs_exists(fdl_core::top_folders::TopFolders::list_file().as_path())) || guides::seeded(&root).unwrap_or(false);
-    // A first launch goes straight in: the default library (an old `Quiet.md`
-    // is kept, `Store::default_in`) gets the guides and becomes a top-level
-    // folder; the window opens on its first guide (`open_start`). That and
-    // opening the top-level folders (the guides come in the current format,
-    // so a new library has nothing to upgrade) run beside GPUI's own
-    // start-up, which takes longer; `start` waits for them.
-    let seed = (fixed || !existed) && (!scripted || selftest::active());
+    // local-fs starts with an empty library of its own: `local-fs` in the
+    // user's Documents, made on the first launch — never Quiet.md's library
+    // and none of its guides. Opening the top-level folders runs beside
+    // GPUI's own start-up, which takes longer; `start` waits for it.
     let first = !existed && !scripted && !fixed;
-    let chinese = seed && settings::prefs().lang() == settings::Lang::Zh;
     let opening = std::thread::spawn(move || {
-        if seed && let Err(err) = guides::initialize(&root, chinese) {
-            logging::fatal(&format!("无法初始化文档库 / Could not set up the library at {}", root.display()), &err);
-        }
         let mut tops = fdl_core::top_folders::TopFolders::load();
-        // First launch's library is a top-level folder even beside a list older builds left.
-        if first { let _ = tops.add(&root); }
+        if first {
+            let _ = if root.exists() { tops.add(&root) } else { tops.create(&root) };
+        }
         tops
     });
     let app = gpui_platform::application().with_assets(assets::Assets);
