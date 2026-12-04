@@ -492,6 +492,26 @@ impl TableView {
         cx.notify();
     }
 
+    /// 导出整个数据库为 Excel：每张表一个工作表，所有列和记录，公式/查找引用取结果值。
+    pub(crate) fn export_xlsx(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, bytes) = {
+            let st = self.state.read(cx);
+            let ids: Vec<TableId> = st.doc.base.tables.iter().map(|t| t.id).collect();
+            let stem = st.path.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or(crate::settings::text("数据库")).to_string();
+            (format!("{stem}.xlsx"), fdl_core::table::xlsx::write(&st.doc.base, &ids))
+        };
+        let picked = crate::devtools::take_pick().and_then(|p| p.into_iter().next());
+        let dir = dirs::download_dir().or_else(dirs::document_dir).unwrap_or_default();
+        let prompt = picked.is_none().then(|| cx.prompt_for_new_path(&dir, Some(&name)));
+        cx.spawn_in(window, async move |_, _| {
+            let path = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
+            if let Some(path) = path {
+                let path = if path.extension().is_none() { path.with_extension("xlsx") } else { path };
+                if let Err(e) = std::fs::write(&path, bytes) { crate::logging::write(&format!("xlsx export failed {:?}: {e}", path)); }
+            }
+        }).detach();
+    }
+
     /// 复制视图: a copy right after it, shown.
     pub(crate) fn duplicate_view(&mut self, vid: ViewId, window: &mut Window, cx: &mut Context<Self>) {
         let tid = self.table;

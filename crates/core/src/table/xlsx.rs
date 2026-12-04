@@ -512,3 +512,278 @@ fn cell_pos(r: &str) -> Option<(u32, u32)> {
     }
     Some((digits.parse().ok()?, col.saturating_sub(1)))
 }
+
+// ------------------------------------------------------------------ writing
+
+/// Every table of `base` (in the order given) as a worksheet of one `.xlsx`:
+/// all columns and all records, values as they show, formulas and lookups as
+/// their results, 日期 as dates. Headers are frozen and columns sized to fit.
+pub fn write(base: &Base, tables: &[TableId]) -> Vec<u8> {
+    // computed columns (公式, 查找引用, 自动编号, 时间) as this moment has them
+    let mut doc = super::Doc::new(base.clone());
+    let base = &mut doc.base;
+    let mut formats = Formats::default();
+    let mut sheets = vec![];
+    let mut used = std::collections::HashSet::new();
+    for tid in tables {
+        let Some(t) = base.table(*tid) else { continue };
+        let name = sheet_name(&t.name, &used);
+        used.insert(name.to_lowercase());
+        sheets.push((name, sheet_xml(base, t, &mut formats)));
+    }
+    if sheets.is_empty() { sheets.push(("数据表".into(), empty_sheet_xml())) }
+    let sheets_xml: String = sheets.iter().enumerate().map(|(i, (name, _))| {
+        format!("<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>", escape_xml(name), i + 1, i + 1)
+    }).collect();
+    let workbook = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>{sheets_xml}</sheets></workbook>");
+    let mut rels = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">");
+    for i in 0..sheets.len() {
+        rels.push_str(&format!("<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{}.xml\"/>", i + 1, i + 1));
+    }
+    rels.push_str("</Relationships>");
+    let mut types = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>");
+    for i in 0..sheets.len() {
+        types.push_str(&format!("<Override PartName=\"/xl/worksheets/sheet{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", i + 1));
+    }
+    types.push_str("</Types>");
+    let root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>";
+    let styles = styles_xml(&formats);
+    let mut zip = ZipWrite { out: vec![], central: vec![], count: 0 };
+    zip.add("[Content_Types].xml", types.as_bytes());
+    zip.add("_rels/.rels", root_rels.as_bytes());
+    zip.add("xl/workbook.xml", workbook.as_bytes());
+    zip.add("xl/_rels/workbook.xml.rels", rels.as_bytes());
+    zip.add("xl/styles.xml", styles.as_bytes());
+    for (i, (_, xml)) in sheets.iter().enumerate() {
+        zip.add(&format!("xl/worksheets/sheet{}.xml", i + 1), xml.as_bytes());
+    }
+    zip.finish()
+}
+
+fn empty_sheet_xml() -> String { "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>".into() }
+
+#[derive(Default)]
+struct Formats {
+    list: Vec<String>,
+    ids: HashMap<String, usize>,
+}
+
+impl Formats {
+    /// The cell style index for a number format code (2 + its place in `list`).
+    fn style(&mut self, code: String) -> usize {
+        if let Some(i) = self.ids.get(&code) { return 2 + i }
+        let i = self.list.len();
+        self.list.push(code.clone());
+        self.ids.insert(code, i);
+        2 + i
+    }
+}
+
+fn styles_xml(f: &Formats) -> String {
+    let mut num_fmts = String::new();
+    for (i, code) in f.list.iter().enumerate() {
+        num_fmts.push_str(&format!("<numFmt numFmtId=\"{}\" formatCode=\"{}\"/>", 164 + i, escape_xml(code)));
+    }
+    let n = f.list.len();
+    let mut xfs = String::from("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" applyFont=\"1\"/>");
+    for i in 0..n {
+        xfs.push_str(&format!("<xf numFmtId=\"{}\" fontId=\"0\" fillId=\"0\" borderId=\"0\" applyNumberFormat=\"1\"/>", 164 + i));
+    }
+    let num_fmts = if num_fmts.is_empty() { String::new() } else { format!("<numFmts count=\"{n}\">{num_fmts}</numFmts>") };
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">{num_fmts}<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border/></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"{}\">{xfs}</cellXfs></styleSheet>", n + 2)
+}
+
+fn sheet_xml(base: &Base, t: &Table, formats: &mut Formats) -> String {
+    let mut widths: Vec<usize> = t.fields.iter().map(|f| f.name.chars().count()).collect();
+    let mut rows = String::new();
+    rows.push_str("<row r=\"1\">");
+    for (i, f) in t.fields.iter().enumerate() {
+        rows.push_str(&format!("<c r=\"{}\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", cell_ref(i, 0), escape_xml(&f.name)));
+    }
+    rows.push_str("</row>");
+    for (ri, rec) in t.records.iter().enumerate() {
+        rows.push_str(&format!("<row r=\"{}\">", ri + 2));
+        for (ci, f) in t.fields.iter().enumerate() {
+            let v = rec.get(f.id);
+            let Some(cell) = cell_xml(base, f, v, formats) else { continue };
+            let r = cell_ref(ci, ri + 1);
+            widths[ci] = widths[ci].max(shown_len(base, f, v));
+            match cell {
+                Out::Text(text) => rows.push_str(&format!("<c r=\"{r}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", escape_xml(&text))),
+                Out::Number(n, style) => rows.push_str(&format!("<c r=\"{r}\"{}><v>{}</v></c>", style.map_or(String::new(), |s| format!(" s=\"{s}\"")), number(n))),
+                Out::Bool(b) => rows.push_str(&format!("<c r=\"{r}\" t=\"b\"><v>{}</v></c>", if b { 1 } else { 0 })),
+            }
+        }
+        rows.push_str("</row>");
+    }
+    let cols: String = widths.iter().enumerate().map(|(i, w)| {
+        let width = (*w as f32 * 1.15 + 3.).clamp(8., 48.);
+        format!("<col min=\"{}\" max=\"{}\" width=\"{width:.1}\" customWidth=\"1\"/>", i + 1, i + 1)
+    }).collect();
+    let cols = if cols.is_empty() { String::new() } else { format!("<cols>{cols}</cols>") };
+    format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>{cols}<sheetData>{rows}</sheetData></worksheet>")
+}
+
+enum Out {
+    Text(String),
+    Number(f64, Option<usize>),
+    Bool(bool),
+}
+
+fn cell_xml(base: &Base, f: &Field, v: &Value, formats: &mut Formats) -> Option<Out> {
+    // 自动编号 keeps its prefix: the cell shows SO-12, not 12
+    if f.ty == FieldType::AutoNumber && !v.is_empty() { return Some(Out::Text(field::display_in(base, f, v))) }
+    match v {
+        Value::Empty => None,
+        Value::Number(n) => Some(Out::Number(*n, number_format(f).map(|code| formats.style(code)))),
+        Value::Date(ms) => {
+            let code = if f.opts.time { "yyyy-mm-dd hh:mm" } else { "yyyy-mm-dd" };
+            Some(Out::Number(*ms as f64 / 86_400_000.0 + 25_569.0, Some(formats.style(code.to_string()))))
+        }
+        Value::Bool(b) => Some(Out::Bool(*b)),
+        Value::Error(e) => Some(Out::Text(e.clone())),
+        Value::List(_) | Value::Select(_) | Value::Links(_) | Value::Files(_) | Value::Text(_) => Some(Out::Text(field::display_in(base, f, v))),
+    }
+}
+
+/// The Excel number format a field's numbers show in, if not general.
+fn number_format(f: &Field) -> Option<String> {
+    let decimals = |n: u8| if n == 0 { String::new() } else { format!(".{}", "0".repeat(n as usize)) };
+    match f.ty {
+        FieldType::Currency => {
+            let sym = if f.opts.currency.is_empty() { "¥" } else { f.opts.currency.as_str() };
+            Some(format!("{sym}#,##0{}", decimals(f.opts.precision.unwrap_or(2))))
+        }
+        FieldType::Progress => Some(format!("0{}%", decimals(f.opts.precision.unwrap_or(0)))),
+        _ => match f.opts.style {
+            NumberStyle::Percent => Some(format!("0{}%", decimals(f.opts.precision.unwrap_or(0)))),
+            NumberStyle::Thousands => Some(format!("#,##0{}", decimals(f.opts.precision.unwrap_or(0)))),
+            NumberStyle::Plain => f.opts.precision.map(|p| if p == 0 { "0".to_string() } else { format!("0{}", decimals(p)) }),
+        },
+    }
+}
+
+fn shown_len(base: &Base, f: &Field, v: &Value) -> usize {
+    field::display_in(base, f, v).chars().count().min(48)
+}
+
+fn number(n: f64) -> String {
+    if !n.is_finite() { String::new() }
+    else if n.fract() == 0. && n.abs() < 1e15 { format!("{n:.0}") }
+    else { format!("{n}") }
+}
+
+fn cell_ref(col: usize, row: usize) -> String {
+    let mut letters = String::new();
+    let mut c = col;
+    loop {
+        letters.insert(0, (b'A' + (c % 26) as u8) as char);
+        if c < 26 { break }
+        c = c / 26 - 1;
+    }
+    format!("{letters}{}", row + 1)
+}
+
+fn sheet_name(name: &str, used: &std::collections::HashSet<String>) -> String {
+    let mut base: String = name.chars().map(|c| if "[]:*?/\\".contains(c) { ' ' } else { c }).collect();
+    base = base.trim().to_string();
+    if base.is_empty() { base = "数据表".into() }
+    let mut take: String = base.chars().take(31).collect();
+    let mut n = 2;
+    while used.contains(&take.to_lowercase()) {
+        let suffix = format!(" {n}");
+        let keep = 31usize.saturating_sub(suffix.chars().count());
+        take = format!("{}{suffix}", base.chars().take(keep).collect::<String>());
+        n += 1;
+    }
+    take
+}
+
+fn escape_xml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c if (c as u32) < 0x20 && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+struct ZipWrite {
+    out: Vec<u8>,
+    central: Vec<u8>,
+    count: u16,
+}
+
+impl ZipWrite {
+    fn add(&mut self, name: &str, data: &[u8]) {
+        let crc = crc32(data);
+        let comp = miniz_oxide::deflate::compress_to_vec(data, 6);
+        let offset = self.out.len() as u32;
+        let name = name.as_bytes();
+        self.out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        self.out.extend_from_slice(&20u16.to_le_bytes());
+        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out.extend_from_slice(&8u16.to_le_bytes());
+        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out.extend_from_slice(&0x5021u16.to_le_bytes());
+        self.out.extend_from_slice(&crc.to_le_bytes());
+        self.out.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        self.out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        self.out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out.extend_from_slice(name);
+        self.out.extend_from_slice(&comp);
+        self.central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        self.central.extend_from_slice(&20u16.to_le_bytes());
+        self.central.extend_from_slice(&20u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&8u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0x5021u16.to_le_bytes());
+        self.central.extend_from_slice(&crc.to_le_bytes());
+        self.central.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+        self.central.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        self.central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u16.to_le_bytes());
+        self.central.extend_from_slice(&0u32.to_le_bytes());
+        self.central.extend_from_slice(&offset.to_le_bytes());
+        self.central.extend_from_slice(name);
+        self.count += 1;
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        let cd = self.central.len() as u32;
+        let start = self.out.len() as u32;
+        self.out.extend_from_slice(&self.central);
+        self.out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out.extend_from_slice(&self.count.to_le_bytes());
+        self.out.extend_from_slice(&self.count.to_le_bytes());
+        self.out.extend_from_slice(&cd.to_le_bytes());
+        self.out.extend_from_slice(&start.to_le_bytes());
+        self.out.extend_from_slice(&0u16.to_le_bytes());
+        self.out
+    }
+}

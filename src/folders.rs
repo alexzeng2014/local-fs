@@ -93,6 +93,27 @@ impl Workspace {
         cx.notify();
     }
 
+    /// 下载 › Excel: every table of the database file `id` as a worksheet of one .xlsx.
+    pub(crate) fn export_table_excel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(src) = self.store.file_path(id) else { return };
+        let stem = src.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or(crate::settings::text("数据库")).to_string();
+        let picked = crate::devtools::take_pick().and_then(|p| p.into_iter().next());
+        let dir = dirs::download_dir().or_else(dirs::document_dir).unwrap_or_default();
+        let prompt = picked.is_none().then(|| cx.prompt_for_new_path(&dir, Some(&format!("{stem}.xlsx"))));
+        cx.spawn_in(window, async move |_, _| {
+            let picked_path = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
+            let Some(mut dest) = picked_path else { return };
+            if dest.extension().is_none() { dest = dest.with_extension("xlsx"); }
+            let done = std::thread::spawn(move || -> anyhow::Result<()> {
+                let base = fdl_core::table::sqlite::load(&src)?;
+                let ids: Vec<u64> = base.tables.iter().map(|t| t.id).collect();
+                std::fs::write(&dest, fdl_core::table::xlsx::write(&base, &ids))?;
+                Ok(())
+            }).join();
+            if let Ok(Err(e)) = done { crate::logging::write(&format!("xlsx export failed: {e:#}")); }
+        }).detach();
+    }
+
     /// 新建 › 数据库: a standalone `.sqlite` file in `parent`, opened at once.
     pub(crate) fn create_table(&mut self, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.create_menu = None;

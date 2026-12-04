@@ -160,6 +160,9 @@ fn table_menu(v: &TableView, base: &Base, tid: TableId, _pos: Point<Pixels>, cx:
         .child(menu_item("tb-tm-add", "plus", label("新建数据表"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.add_table(window, cx); })))
         .child(menu_item("tb-tm-import", "table-import", label("导入 CSV / Excel…"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.import_csv_file(window, cx); })))
         .child(menu_rule())
+        .child(menu_item("tb-tm-xlsx", "export", label("导出整个数据库为 Excel…"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.export_xlsx(window, cx); })))
+        .child(menu_item("tb-tm-csv", "export", label("导出当前视图为 CSV…"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; keys::export_csv(v, window, cx); })))
+        .child(menu_rule())
         .child(menu_item("tb-tm-del", "bin", format!("{}「{}」", label("删除数据表"), tbl.name), true).disabled(!many)
             .description(if many { String::new() } else { label("文件里至少要有一张数据表") })
             .on_click(cx.listener(move |v, _, window, cx| { close(v, window, cx); v.remove_table(tid, window, cx); })))
@@ -403,7 +406,8 @@ fn cell_menu(v: &TableView, t: &Table, view: &View, rec: RecId, cx: &Context<Tab
 
 fn more_menu(v: &TableView, cx: &Context<TableView>) -> AnyElement {
     shell("tb-more-menu", crate::design::menu_w::SM, v.popup_room(), cx)
-        .child(menu_item("tb-mm-export", "export", label("导出为 CSV"), false).on_click(cx.listener(|v, _, window, cx| { v.close_popup(window, cx); keys::export_csv(v, window, cx); })))
+        .child(menu_item("tb-mm-xlsx", "export", label("导出整个数据库为 Excel…"), false).on_click(cx.listener(|v, _, window, cx| { v.close_popup(window, cx); v.export_xlsx(window, cx); })))
+        .child(menu_item("tb-mm-export", "export", label("导出当前视图为 CSV"), false).on_click(cx.listener(|v, _, window, cx| { v.close_popup(window, cx); keys::export_csv(v, window, cx); })))
         .child(menu_item("tb-mm-md", "copy", label("复制为 Markdown 表格"), false).on_click(cx.listener(|v, _, window, cx| { keys::copy(v, true, cx); v.close_popup(window, cx); })))
         .into_any_element()
 }

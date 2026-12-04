@@ -160,7 +160,7 @@ pub(crate) fn export_csv(v: &mut TableView, window: &mut Window, cx: &mut Contex
         (format!("{}.csv", t.name), csv::write(&csv::export(base, t, view, &v.result.records), ','))
     };
     let picked = crate::devtools::take_pick().and_then(|p| p.into_iter().next());
-    let dir = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads")).unwrap_or_default();
+    let dir = dirs::download_dir().or_else(dirs::document_dir).unwrap_or_default();
     let prompt = picked.is_none().then(|| cx.prompt_for_new_path(&dir, Some(&name)));
     cx.spawn_in(window, async move |_, _| {
         let path = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
