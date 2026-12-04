@@ -158,7 +158,7 @@ fn table_menu(v: &TableView, base: &Base, tid: TableId, _pos: Point<Pixels>, cx:
     shell("tb-table-menu", crate::design::menu_w::SM, v.popup_room(), cx)
         .child(menu_item("tb-tm-rename", "pen-line", label("重命名数据表"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.begin_rename(Rename::Table(tid), window, cx); })))
         .child(menu_item("tb-tm-add", "plus", label("新建数据表"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.add_table(window, cx); })))
-        .child(menu_item("tb-tm-import", "table-import", label("导入 CSV…"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.import_csv_file(window, cx); })))
+        .child(menu_item("tb-tm-import", "table-import", label("导入 CSV / Excel…"), false).on_click(cx.listener(|v, _, window, cx| { v.popup = None; v.import_csv_file(window, cx); })))
         .child(menu_rule())
         .child(menu_item("tb-tm-del", "bin", format!("{}「{}」", label("删除数据表"), tbl.name), true).disabled(!many)
             .description(if many { String::new() } else { label("文件里至少要有一张数据表") })

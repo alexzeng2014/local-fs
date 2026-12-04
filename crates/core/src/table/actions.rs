@@ -356,6 +356,25 @@ impl Doc {
         self.run(vec![BaseOp::InsertTable { at, table: Box::new(table) }]).then_some(id)
     }
 
+    /// 导入 Excel: every worksheet becomes a table of this file, formula cells taking the
+    /// result Excel cached. Returns the new tables and how many formula cells had none.
+    pub fn import_xlsx(&mut self, bytes: &[u8]) -> anyhow::Result<(Vec<TableId>, usize)> {
+        let sheets = super::xlsx::read(bytes)?;
+        let mut ids = Vec::with_capacity(sheets.len());
+        let mut missing = 0;
+        let mut ops = vec![];
+        for sheet in &sheets {
+            missing += sheet.missing;
+            let t = super::xlsx::table(&mut self.base, sheet);
+            let (id, at) = (t.id, self.base.tables.len() + ops.len());
+            ids.push(id);
+            ops.push(BaseOp::InsertTable { at, table: Box::new(t) });
+        }
+        if ops.is_empty() { anyhow::bail!("no worksheet to import") }
+        self.run(ops);
+        Ok((ids, missing))
+    }
+
     /// Delete a table (not the last); links into it turn to text of what they showed.
     pub fn remove_table(&mut self, tid: TableId) -> bool {
         if self.base.tables.len() <= 1 { return false; }

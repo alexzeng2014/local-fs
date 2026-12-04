@@ -102,7 +102,12 @@ fn separator(text: &str) -> char {
 /// ids). The first row names the columns; each column's type is guessed
 /// from its cells, and 单选 columns get their options.
 pub fn import(base: &mut Base, name: &str, text: &str) -> Table {
-    let mut rows = parse(text, separator(text));
+    import_rows(base, name, parse(text, separator(text)))
+}
+
+/// Rows (the first names the columns) as a new table, not yet in `base`: what
+/// CSV import does with its text, and what an `.xlsx` worksheet hands over.
+pub fn import_rows(base: &mut Base, name: &str, mut rows: Vec<Vec<String>>) -> Table {
     rows.retain(|r| r.iter().any(|c| !c.trim().is_empty()));
     let header = if rows.is_empty() { vec![] } else { rows.remove(0) };
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0).max(header.len()).max(1);

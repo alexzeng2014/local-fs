@@ -142,15 +142,19 @@ impl BaseState {
 
 /// A CSV or TSV file's text: UTF-8 (BOM and all), else GBK — what Excel writes on Chinese
 /// Windows. Large files are refused.
-fn read_csv_text(path: &Path) -> std::io::Result<String> {
+fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
     const LIMIT: u64 = 32 * 1024 * 1024;
     if std::fs::metadata(path)?.len() > LIMIT { return Err(std::io::Error::other("文件超过 32 MB")); }
-    let bytes = std::fs::read(path)?;
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    Ok(match std::str::from_utf8(bytes) {
+    std::fs::read(path)
+}
+
+/// CSV text: UTF-8 (BOM and all), else GBK — what Excel writes on Chinese Windows.
+fn decode_csv(bytes: &[u8]) -> String {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
         Err(_) => { let (s, _, _) = encoding_rs::GBK.decode(bytes); s.into_owned() }
-    })
+    }
 }
 
 /// The file at `path` was replaced (a version restored): an open view reads it again.
@@ -178,7 +182,7 @@ pub enum TableEvent {
     /// 笔记: the note in the record panel was saved.
     NoteSaved(Box<NoteSaved>),
     /// A short note for the page around it to show (a link that does not open).
-    Toast(&'static str),
+    Toast(SharedString),
 }
 
 /// A note as its save left it, for the rows that list it.
@@ -524,16 +528,38 @@ impl TableView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(crate::settings::tr("导入 CSV", "Import CSV").into()),
-            extensions: Some(vec!["csv".into(), "tsv".into()]),
+            prompt: Some(crate::settings::tr("导入表格", "Import Table").into()),
+            extensions: Some(vec!["csv".into(), "tsv".into(), "xlsx".into()]),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = prompt.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
-            let text = match read_csv_text(&path) {
-                Ok(text) => text,
-                Err(e) => { crate::logging::write(&format!("csv import failed {:?}: {e}", path)); return }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let bytes = match read_bytes(&path) {
+                Ok(bytes) => bytes,
+                Err(e) => { crate::logging::write(&format!("table import failed {:?}: {e}", path)); return }
             };
+            if ext == "xlsx" {
+                let _ = this.update_in(cx, |v, window, cx| {
+                    match v.edit(cx, |d| d.import_xlsx(&bytes)) {
+                        Ok((ids, missing)) => {
+                            if let Some(&id) = ids.first() { v.show_table(id, window, cx); }
+                            // formulas are imported as their cached results, never as formulas
+                            let mut msg = format!("{} {}", ids.len(), crate::settings::tr("张工作表已导入；Excel 公式按计算结果导入，不保留公式。", "worksheet(s) imported; Excel formulas came in as their results, not as formulas."));
+                            if missing > 0 {
+                                msg.push_str(&format!(" {} {}", missing, crate::settings::tr("个公式单元格没有计算结果，已留空。", "formula cell(s) had no calculated result and were left empty.")));
+                            }
+                            cx.emit(TableEvent::Toast(msg.into()));
+                        }
+                        Err(e) => {
+                            crate::logging::write(&format!("xlsx import failed {:?}: {e:#}", path));
+                            cx.emit(TableEvent::Toast(crate::settings::tr("无法导入这个 Excel 文件", "Could not import this Excel file").into()));
+                        }
+                    }
+                });
+                return;
+            }
+            let text = decode_csv(&bytes);
             let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or(crate::settings::text("数据表")).to_string();
             let _ = this.update_in(cx, |v, window, cx| if let Some(id) = v.edit(cx, |d| d.import_csv(&name, &text)) { v.show_table(id, window, cx); });
         })

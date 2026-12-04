@@ -18,6 +18,7 @@ pub mod query;
 pub mod sample;
 #[cfg(not(target_family = "wasm"))]
 pub mod sqlite;
+pub mod xlsx;
 
 pub use model::*;
 pub use ops::{BaseOp, Dirty, Doc, Op};
