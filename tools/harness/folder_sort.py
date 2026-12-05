@@ -3,17 +3,20 @@
 Build with --release --features devtools, then run this file. One temporary library
 (lib: folder Alpha with folder Sub inside and pages Apple/Banana/Cherry and
 Kiwi/Lemon, folder Beta with Mango/Avocado, pages Delta/Echo at the top) gets the
-global Title·descending; Alpha then gets Title·ascending for itself, from its page's
-显示 menu and from its row's right-click menu. The sidebar's rows are read back from
+global Title·descending; Alpha then gets Title·ascending for itself from its row's
+right-click menu (排序 › Title), and follows the global again from its page's 显示 menu
+(仅此文件夹 › Follow global) and from the row's menu. The sidebar's rows are read back from
 the `row` step's list (the last step asks for a row that is not there, so the run
 ends with exit code 3), and the library's settings.json is read on disk:
 
-  set        Alpha's page menu: Folder · Title — Alpha and Sub ascending, everything
+  set        Alpha's row menu: Sort › Title — Alpha and Sub ascending, everything
              else descending; folder_sorts keeps {alpha: title/asc} beside the global
   restart    a second run on the same library: the same rows, from the settings alone
-  follow     Follow global removes the entry: every folder descending again
-  menu-set   the same through the row's right-click menu: the setting is saved
-  menu-clear Follow global from the same menu: the entry is gone
+  follow     显示 › This folder only › Follow global removes the entry: every folder
+             descending again
+  menu-set   Sort › Title again: the setting is saved
+  menu-clear Sort › Follow global: the entry is gone
+  shots      (SHOTS_DIR set) both menus with the submenu open, light and dark
 
 Every scenario opens Beta, Alpha and Sub first, so which folders a run restores
 expanded cannot change the rows. Screenshots are left in the printed folder. On
@@ -33,7 +36,7 @@ import time
 here = Path(__file__).resolve().parent
 repo = here.parent.parent
 work = Path(tempfile.mkdtemp(prefix="quiet-folder-sort-"))
-PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
+PREFS = lambda look="light": json.dumps({"appearance": look, "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 PROBE = "row __rows__\n"
 # Beta, Alpha and Sub opened: all three expanded, whatever the last run left open.
 OPEN_ALL = "row Beta\nwait 600\nrow Alpha\nwait 700\nrow Sub\nwait 700\n"
@@ -43,7 +46,7 @@ def make_lib():
     """A legacy-layout library whose hand order (newest first) is the reverse of the title order."""
     lib = work / "lib"
     (lib / ".quiet").mkdir(parents=True)
-    (lib / ".quiet" / "preferences.json").write_text(PREFS)
+    (lib / ".quiet" / "preferences.json").write_text(PREFS())
     for folder in ["Alpha/Sub", "Beta"]:
         (lib / folder).mkdir(parents=True)
     pages = {"Alpha/Apple": "Apple", "Alpha/Banana": "Banana", "Alpha/Cherry": "Cherry",
@@ -92,8 +95,8 @@ def case_set():
               # global: Title picked twice (the second pick flips 降序)
               "anchor page-view\nwait 400\nrow Title\nwait 500\n"
               "anchor page-view\nwait 400\nrow Title\nwait 500\n"
-              # Alpha alone: Folder · Title (first pick: 升序)
-              "anchor page-view\nwait 400\nrow Folder · Title\nwait 600\nkey escape\nwait 300\n"
+              # Alpha alone: Sort › Title (first pick: 升序)
+              "rrow Alpha\nwait 600\nhoverrow Sort\nwait 500\nrow Title\nwait 600\n"
               "shot 01-alpha-page\nrow Sub\nwait 800\nshot 02-sub-page\nrow Beta\nwait 800\nshot 03-beta-page\n")
     rows, _ = run("set", script)
     assert rows == expected(True), rows
@@ -112,7 +115,7 @@ def case_restart(alpha):
 
 
 def case_follow():
-    script = ("row Alpha\nwait 900\nanchor page-view\nwait 400\nrow Follow global\nwait 600\nkey escape\nwait 300\n"
+    script = ("row Alpha\nwait 900\nanchor page-view\nwait 400\nhoverrow This folder only\nwait 500\nrow Follow global\nwait 600\n"
               "shot 20-alpha-follow\nrow Sub\nwait 800\nshot 21-sub-follow\n" + OPEN_ALL)
     rows, _ = run("follow", script)
     assert rows == expected(False), rows
@@ -120,17 +123,35 @@ def case_follow():
 
 
 def case_menu_set(alpha):
-    script = "rrow Alpha\nwait 600\nshot 30-alpha-menu\nrow Folder · Title\nwait 700\n" + OPEN_ALL
+    script = "rrow Alpha\nwait 600\nhoverrow Sort\nwait 500\nshot 30-alpha-menu\nrow Title\nwait 700\n" + OPEN_ALL
     rows, _ = run("menu-set", script)
     assert rows == expected(True), rows
     assert settings().get("folder_sorts") == {alpha: {"sort": "title", "dir": "asc"}}, settings()
 
 
 def case_menu_clear():
-    script = "rrow Alpha\nwait 600\nshot 40-alpha-menu-again\nrow Follow global\nwait 700\nkey escape\nwait 300\nrow Alpha\nwait 800\n" + OPEN_ALL
+    script = "rrow Alpha\nwait 600\nhoverrow Sort\nwait 500\nshot 40-alpha-menu-again\nrow Follow global\nwait 700\nrow Alpha\nwait 800\n" + OPEN_ALL
     rows, _ = run("menu-clear", script)
     assert rows == expected(False), rows
     assert "folder_sorts" not in settings(), settings()
+
+
+def case_shots(dest):
+    """Alpha set on its own; its row's menu and its page's 显示 menu with the submenu open, both looks."""
+    import shutil
+    for look in ["light", "dark"]:
+        (work / "lib" / ".quiet" / "preferences.json").write_text(PREFS(look))
+        # set once: picking Title again would flip it
+        first = "rrow Alpha\nwait 600\nhoverrow Sort\nwait 500\nrow Title\nwait 600\n" if look == "light" else ""
+        script = (first + OPEN_ALL +
+                  "rrow Alpha\nwait 600\nhoverrow Sort\nwait 600\nshot row-menu\nkey escape\nwait 300\nkey escape\nwait 300\n"
+                  "row Alpha\nwait 900\nanchor page-view\nwait 400\nhoverrow This folder only\nwait 600\nshot view-menu\nkey escape\nwait 300\nkey escape\nwait 300\n"
+                  "row Sub\nwait 900\nshot sub-inherits\n")
+        rows, out = run(f"shots-{look}", script)
+        assert rows == expected(True), rows
+        for png in out.glob("*.png"):
+            shutil.copy(png, Path(dest) / f"{look}-{png.name}")
+    (work / "lib" / ".quiet" / "preferences.json").write_text(PREFS())
 
 
 make_lib()
@@ -139,5 +160,7 @@ case_restart(alpha)
 case_follow()
 case_menu_set(alpha)
 case_menu_clear()
+if os.environ.get("SHOTS_DIR"):
+    case_shots(os.environ["SHOTS_DIR"])
 print("ok folder-sort")
 print(work)

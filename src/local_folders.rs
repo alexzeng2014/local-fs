@@ -239,8 +239,10 @@ impl Workspace {
         let (doc, folder, rename, k1, k2, k3, top_row, win) = (m.id.clone(), m.id.clone(), m.id.clone(), key.to_string(), key.to_string(), key.to_string(), m.id.clone(), m.id.clone());
         // from its page's header "…": 批量管理 over that page, as its header's own button did
         let page = m.from.as_deref() == Some(crate::folder_page::header::TB_MORE);
+        let sub = crate::folder_page::row_sort_sub();
         let mut menu = crate::design::Popover::new("top-row-menu").menu().w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| { w.row_menu = None; cx.notify(); }));
+            .on_mouse_down_out(cx.listener(|w, ev: &MouseDownEvent, _, cx| { if crate::folder_page::in_sort_sub(ev.position) { return } w.row_menu = None; cx.notify(); }))
+            .on_mouse_move(self.sort_sub_shut(sub.clone(), cx));
         if missing {
             menu = menu.child(row("rr-retry", "folder", tr("重新查找", "Look again")).on_click(cx.listener(move |w, _, _, cx| {
                 w.row_menu = None;
@@ -269,18 +271,19 @@ impl Workspace {
                 .when(self.store.can_rename_folder_top(key), |m| m.child(row("rr-rename", "pen-line", tr("重命名", "Rename")).on_click(cx.listener(move |w, _, window, cx| { w.row_menu = None; w.start_rename(&rename.clone(), window, cx); }))))
                 // A folder the system names, or a preview's own: in sight, greyed, saying why.
                 .when(self.store.folder_top_keeps_name(key), |m| m.child(row("rr-rename", "pen-line", tr("重命名", "Rename")).disabled(true).description(tr("这个文件夹保持原名", "This folder keeps its name"))))
+                // 文件夹级排序: how its top level sorts, as a folder's row has it
+                .child(self.folder_sort_row("rr-sort", crate::settings::text("排序"), m.sub && !missing, sub.clone(), cx))
                 .child(row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(move |w, _, _, cx| { w.row_menu = None; cx.reveal_path(&path); cx.notify(); })))
                 .child(crate::design::MenuSeparator::new());
-            // 文件夹级排序 for this top-level folder's top level, as a folder's row has it.
-            menu = self.folder_sort_rows(&m.id, menu, cx);
-            menu = menu.child(crate::design::MenuSeparator::new());
         }
         menu = menu.child(row("rr-remove", "x", tr("从侧栏移除", "Remove from sidebar")).on_click(cx.listener(move |w, _, _, cx| {
             w.row_menu = None;
             w.confirm = Some(crate::app::Confirm::RemoveFolder(k2.clone(), name.clone()));
             cx.notify();
         })));
-        vec![deferred(anchored().anchor(m.corner).position(pos).snap_to_window_with_margin(px(8.)).child(menu.fit(crate::design::room(pos, m.corner)))).with_priority(2).into_any_element()]
+        let mut out = vec![deferred(anchored().anchor(m.corner).position(pos).snap_to_window_with_margin(px(8.)).child(menu.fit(crate::design::room(pos, m.corner)))).with_priority(2).into_any_element()];
+        out.extend(self.folder_sort_sub(&m.id, m.sub && !missing, sub, cx));
+        out
     }
 
     /// The sidebar with no top-level folder open: a way to open one (a new one is made in the open panel).

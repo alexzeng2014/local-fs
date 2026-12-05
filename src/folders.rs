@@ -401,8 +401,10 @@ impl Workspace {
         // the page header's "…" leads with 批量管理 over the page (the header has no button of its own), as a
         // top-level folder's "…" does
         let page = m.from.as_deref() == Some(crate::folder_page::header::TB_MORE);
-        let mut menu = crate::design::Popover::new("folder-row-menu").menu().fit(crate::design::room(pos, m.corner)).w(px(crate::design::menu_w::SM))
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| { w.row_menu = None; cx.notify(); }))
+        let sub = crate::folder_page::row_sort_sub();
+        let menu = crate::design::Popover::new("folder-row-menu").menu().fit(crate::design::room(pos, m.corner)).w(px(crate::design::menu_w::SM))
+            .on_mouse_down_out(cx.listener(|w, ev: &MouseDownEvent, _, cx| { if crate::folder_page::in_sort_sub(ev.position) { return } w.row_menu = None; cx.notify(); }))
+            .on_mouse_move(self.sort_sub_shut(sub.clone(), cx))
             .when(page, |d| d.child(row("fr-batch", "batch", crate::settings::text("批量管理"))
                 .on_click(cx.listener(|w, _, _, cx| { w.row_menu = None; w.batch = Some(vec![]); w.batch_top = None; w.folder_page.view_menu = false; cx.notify(); }))))
             .when(create, |d| d
@@ -414,13 +416,13 @@ impl Workspace {
             // the folder with everything in it, in the background, as a document's 创建副本 is
             .child(row("fr-copy", "copy", tr("创建副本", "Duplicate")).on_click(cx.listener(move |w, _, window, cx| w.duplicate_doc(&dup, window, cx))))
             .child(row("fr-move", "folder-input", tr("移动到", "Move to")).on_click(cx.listener(move |w, _, window, cx| w.open_move(vec![mv.clone()], window, cx))))
+            // 文件夹级排序: how this folder sorts what is in it
+            .child(self.folder_sort_row("fr-sort", crate::settings::text("排序"), m.sub, sub.clone(), cx))
             .when_some(self.store.folder_dir(Some(&m.id)), |d, dir| d.child(row("fr-reveal", "folder", crate::local_folders::show_in_files()).on_click(cx.listener(move |w, _, _, cx| { w.row_menu = None; cx.reveal_path(&dir); cx.notify(); }))))
-            // 文件夹级排序, as its page's 显示 › 排序 has it.
-            .child(crate::design::MenuSeparator::new());
-        menu = self.folder_sort_rows(&m.id, menu, cx);
-        menu = menu.child(crate::design::MenuSeparator::new())
             .child(row("fr-delete", "bin", tr("删除", "Delete")).on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))));
-        vec![menu.with_priority(2).into_any_element()]
+        let mut out = vec![menu.with_priority(2).into_any_element()];
+        out.extend(self.folder_sort_sub(&m.id, m.sub, sub, cx));
+        out
     }
 }
 

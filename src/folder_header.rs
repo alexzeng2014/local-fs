@@ -32,7 +32,7 @@ impl Workspace {
             .on_click(cx.listener(|w, _, window, cx| w.open_search(window, cx)));
         let display = icon_btn("page-view", if self.folder_page.grid { "view-grid" } else { "view-list" }).relative().has_popup().selected(view_open).child(self.folder_page.track("page-view"))
             .when(!view_open, |d| d.tip(tr("显示", "View"), None))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| { cx.stop_propagation(); w.folder_page.view_menu = !view_open; cx.notify(); }));
+            .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| { cx.stop_propagation(); w.folder_page.view_menu = !view_open; w.folder_page.sort_sub = false; cx.notify(); }));
         // the folder's "…": its sidebar row's menu (`folder_row_menu`), 批量管理 first
         let more = {
             let (id, open) = (folder.to_string(), self.row_menu.as_ref().is_some_and(|m| m.from.as_deref() == Some(TB_MORE)));
@@ -111,20 +111,25 @@ impl Workspace {
         menu = menu.child(MenuSeparator::new()).child(MenuItem::new("page-folders-first").label(tr("文件夹优先", "Folders first")).checked(self.folder_page.folders_first && self.folder_page.sort != PageSort::Manual)
             .when(self.folder_page.sort == PageSort::Manual, |d| d.opacity(0.4))
             .on_click(cx.listener(|w, _, _, cx| { if w.folder_page.sort == PageSort::Manual { return; } w.folder_page.folders_first = !w.folder_page.folders_first; w.save_page_view(); w.folder_page.view_menu = false; cx.notify(); })));
-        // 文件夹级排序: the same menu, the rows that sort the open folder alone.
-        if let Some(folder) = self.folder_current.clone() {
-            menu = menu.child(MenuSeparator::new());
-            menu = self.folder_sort_rows(&folder, menu, cx);
+        // 文件夹级排序: the open folder's own sort, in a submenu (`folder_sort_sub`)
+        if self.folder_current.is_some() {
+            menu = menu.child(self.folder_sort_row("page-folder-sort", tr("仅此文件夹", "This folder only"), self.folder_page.sort_sub, crate::folder_page::view_sort_sub(), cx));
         }
         menu
     }
 
     /// 显示 (Finder's and Notion's view options): 视图 and 排序 in one menu.
     pub(crate) fn view_menu(&self, cx: &mut Context<Self>) -> Popover {
+        let shut = self.sort_sub_shut(crate::folder_page::view_sort_sub(), cx);
         let view = |id: &'static str, ic: &'static str, label: &'static str, grid: bool| MenuItem::new(id).icon(ic).label(label).checked(self.folder_page.grid == grid)
             .on_click(cx.listener(move |w, _, _, cx| { w.folder_page.grid = grid; w.save_page_view(); w.folder_page.view_menu = false; cx.notify(); }));
         let menu = Popover::new("view-menu").menu().w(px(crate::design::menu_w::SM))
+<<<<<<< HEAD
             .on_mouse_down_out(cx.listener(|w, _, _, cx| { w.folder_page.view_menu = false; cx.notify(); }))
+=======
+            .on_mouse_down_out(cx.listener(|w, ev: &MouseDownEvent, _, cx| { if crate::folder_page::in_sort_sub(ev.position) { return } w.folder_page.view_menu = false; cx.notify(); }))
+            .on_mouse_move(shut)
+>>>>>>> 595fe463 (fix(sidebar): a folder's own sort in one 排序 submenu, saving back what a newer build wrote)
             .child(MenuLabel::new(tr("视图", "View")))
             .child(view("tb-grid", "view-grid", tr("宫格", "Grid"), true))
             .child(view("tb-list", "view-list", tr("列表", "List"), false))

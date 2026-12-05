@@ -16,7 +16,7 @@ use crate::store::Entry;
 use crate::editor::image::picture;
 use crate::theme::Theme;
 use crate::trash::{empty_state, list_header_text, row_hover, row_line};
-use crate::design::{MenuItem, MenuLabel, MenuSeparator, Popover};
+use crate::design::{MenuItem, MenuSeparator, Popover};
 use crate::ui::{ROW_RADIUS, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
 use std::cell::RefCell;
@@ -501,9 +501,32 @@ pub(crate) fn parse_folder_sorts(saved: &HashMap<String, crate::store::FolderSor
     }).collect()
 }
 
-/// `FolderSorts` as `Settings::folder_sorts` saves them, every id it holds kept.
-pub(crate) fn save_folder_sorts(m: &FolderSorts) -> HashMap<String, crate::store::FolderSort> {
-    m.iter().map(|(id, spec)| (id.clone(), crate::store::FolderSort { sort: Some(spec.field.key().to_string()), dir: Some(spec.dir.key().to_string()) })).collect()
+/// A sort as `Settings::folder_sorts` saves it.
+fn saved_sort(spec: SortSpec) -> crate::store::FolderSort {
+    crate::store::FolderSort { sort: Some(spec.field.key().to_string()), dir: Some(spec.dir.key().to_string()) }
+}
+
+thread_local! {
+    /// Where a folder menu's 排序 row (文件夹级排序) and its submenu were last painted: the submenu
+    /// levels with the row, and a click in the submenu is not one outside the menu.
+    static SORT_ROW: std::cell::Cell<Option<Bounds<Pixels>>> = const { std::cell::Cell::new(None) };
+    static SORT_SUB: std::cell::Cell<Option<Bounds<Pixels>>> = const { std::cell::Cell::new(None) };
+}
+
+/// A click at `p` lands in the open 排序 submenu: its menu's `on_mouse_down_out` leaves the menu open.
+pub(crate) fn in_sort_sub(p: Point<Pixels>) -> bool { SORT_SUB.with(|s| s.get()).is_some_and(|b| b.contains(&p)) }
+
+/// Opens (`true`) or shuts a folder menu's 排序 submenu; true when that changed something.
+pub(crate) type SortSubSet = Rc<dyn Fn(&mut Workspace, bool) -> bool>;
+
+/// `SortSubSet` for a row's menu (a folder's, a top-level folder's): its `sub`.
+pub(crate) fn row_sort_sub() -> SortSubSet {
+    Rc::new(|w, on| w.row_menu.as_mut().filter(|m| m.sub != on).map(|m| m.sub = on).is_some())
+}
+
+/// `SortSubSet` for the page's 显示 menu.
+pub(crate) fn view_sort_sub() -> SortSubSet {
+    Rc::new(|w, on| { let changed = w.folder_page.sort_sub != on; w.folder_page.sort_sub = on; changed })
 }
 
 pub struct FolderPage {
@@ -520,6 +543,11 @@ pub struct FolderPage {
     /// 文件夹级排序 (from `settings.folder_sorts`): a folder's own field and direction.
     /// A new map on every change, so the sidebar's row cache can tell by the `Rc` alone.
     overrides: Rc<FolderSorts>,
+    /// `settings.folder_sorts` as saved, written back as it is but for the folders set here: an
+    /// entry a newer build wrote (an order this one does not know) stays.
+    saved_sorts: HashMap<String, crate::store::FolderSort>,
+    /// 显示's 仅此文件夹 submenu is open.
+    pub sort_sub: bool,
     /// The header's 显示 menu (view and sort) is open.
     pub view_menu: bool,
     thumbs: RefCell<HashMap<String, (u64, Thumb, web_time::Instant)>>,
@@ -553,6 +581,8 @@ impl Default for FolderPage {
             sort_dir: SortDir::Desc,
             folders_first: false,
             overrides: Default::default(),
+            saved_sorts: Default::default(),
+            sort_sub: false,
             view_menu: false,
             thumbs: Default::default(),
             anchors: Default::default(),
@@ -581,7 +611,10 @@ impl FolderPage {
     /// see the change.
     pub(crate) fn set_override(&mut self, folder: &str, spec: Option<SortSpec>) {
         let mut m: FolderSorts = (*self.overrides).clone();
-        match spec { Some(s) => { m.insert(folder.to_string(), s); } None => { m.remove(folder); } }
+        match spec {
+            Some(s) => { m.insert(folder.to_string(), s); self.saved_sorts.insert(folder.to_string(), saved_sort(s)); }
+            None => { m.remove(folder); self.saved_sorts.remove(folder); }
+        }
         self.overrides = Rc::new(m);
     }
 
@@ -590,15 +623,24 @@ impl FolderPage {
     /// 手动排序 there are no overrides: every folder keeps the order it was arranged in.
     pub(crate) fn effective_order(&self, parent: Option<&str>, entries: &[Entry]) -> Order {
         let base = self.order();
-        if base.field == PageSort::Manual || self.overrides.is_empty() { return base }
+        match self.sort_owner(parent, entries).and_then(|id| self.overrides.get(id)) {
+            Some(s) => Order { field: s.field, dir: s.dir, folders_first: base.folders_first },
+            None => base,
+        }
+    }
+
+    /// The folder whose own sort the rows under `parent` show (`parent` itself or the nearest
+    /// ancestor set on its own); None: they follow the global order.
+    pub(crate) fn sort_owner<'a>(&self, parent: Option<&'a str>, entries: &'a [Entry]) -> Option<&'a str> {
+        if self.sort == PageSort::Manual || self.overrides.is_empty() { return None }
         let mut cur = parent;
         // A parent chain with a cycle ends at the cap; it is not a folder's sort anyway.
         for _ in 0..4096 {
-            let Some(id) = cur else { break };
-            if let Some(s) = self.overrides.get(id) { return Order { field: s.field, dir: s.dir, folders_first: base.folders_first } }
+            let id = cur?;
+            if self.overrides.contains_key(id) { return Some(id) }
             cur = entries.iter().find(|e| e.id == id).and_then(|e| e.meta.parent.as_deref()).filter(|p| *p != id);
         }
-        base
+        None
     }
 
     /// Tracks the hovered list row; true when it changed.
@@ -845,20 +887,14 @@ impl Workspace {
             .when_some(on, |d, field| d.on_click(cx.listener(move |w, _, _, cx| w.sort_open_folder(field, cx))))
     }
 
-    /// A column header on the open folder's page. Under 手动排序 it keeps its old job,
-    /// the global order. A folder with a sort of its own has that edited; a folder
-    /// showing an ancestor's sort gets one of its own, so the arrow it points at turns;
-    /// one following the global order edits the global, as the header always did.
+    /// A column header on the open folder's page edits the order the page shows, where it is
+    /// set: the folder's own sort, or the ancestor's it follows; otherwise (手动排序 too) the
+    /// global order, as the header always did. A header never gives a folder a sort of its own.
     fn sort_open_folder(&mut self, field: PageSort, cx: &mut Context<Self>) {
-        let Some(folder) = self.folder_current.clone() else { return self.sort_by(field, cx) };
-        if self.folder_page.sort == PageSort::Manual { return self.sort_by(field, cx) }
-        let effective = self.level_order(Some(&folder));
-        let dir = if effective.field == field { effective.dir.flip() } else { field.default_dir() };
-        if self.folder_page.own_sort(&folder).is_some() || effective != self.folder_page.order() {
-            self.set_folder_sort(&folder, Some(SortSpec { field, dir }), cx);
-        } else {
-            self.sort_by(field, cx);
-        }
+        let owner = self.folder_page.sort_owner(self.folder_current.as_deref(), &self.entries).map(str::to_string);
+        let Some((owner, own)) = owner.and_then(|o| Some((o.clone(), self.folder_page.own_sort(&o)?))) else { return self.sort_by(field, cx) };
+        let dir = if own.field == field { own.dir.flip() } else { field.default_dir() };
+        self.set_folder_sort(&owner, Some(SortSpec { field, dir }), cx);
     }
 
     /// Pick or clear (`None`: 跟随全局) a folder's own sort (文件夹级排序).
@@ -870,43 +906,65 @@ impl Workspace {
         self.folder_page.folder_grid_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.folder_page.folder_list_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.folder_page.view_menu = false;
+        self.folder_page.sort_sub = false;
         self.row_menu = None;
         cx.notify();
     }
 
-    /// The rows that sort `folder` alone (文件夹级排序), for its row's menu and its
-    /// page's 显示 › 排序: 跟随全局, the five automatic fields, and — once the folder
-    /// sorts on its own — 升序 / 降序. Not used under 手动排序, so they are disabled there.
-    /// Their labels say 仅此文件夹, so they read apart from the global rows above them.
-    pub(crate) fn folder_sort_rows(&self, folder: &str, mut menu: Popover, cx: &mut Context<Self>) -> Popover {
+    /// A folder menu's 排序 row (文件夹级排序), `label` for its menu; its submenu (`folder_sort_sub`)
+    /// is `open`. Off under 手动排序, which uses no folder's own sort.
+    pub(crate) fn folder_sort_row(&self, id: &'static str, label: &'static str, open: bool, set: SortSubSet, cx: &mut Context<Self>) -> MenuItem {
         let manual = self.folder_page.sort == PageSort::Manual;
+        let (hover, key) = (set.clone(), set);
+        MenuItem::new(id).icon("sort-down").label(label).submenu(true).open(open && !manual).disabled(manual)
+            .child(canvas(|b, _, _| SORT_ROW.with(|r| r.set(Some(b))), |_, _, _, _| {}).absolute().inset_0())
+            .on_hover(crate::design::sub_hover(cx.listener(move |w, on: &bool, _, cx| { if *on && hover(w, true) { cx.notify(); } })))
+            .on_click(cx.listener(move |w, _, _, cx| { if key(w, true) { cx.notify(); } }))
+    }
+
+    /// For the menu holding the 排序 row: the pointer on any other row shuts its submenu (Radix),
+    /// after the grace on the way to it (`design::sub_move`).
+    pub(crate) fn sort_sub_shut(&self, set: SortSubSet, cx: &mut Context<Self>) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
+        crate::design::sub_move(cx.listener(move |w, ev: &MouseMoveEvent, _, cx| {
+            if SORT_ROW.with(|r| r.get()).is_some_and(|b| b.contains(&ev.position)) { return }
+            if set(w, false) { cx.notify(); }
+        }))
+    }
+
+    /// The 排序 row's submenu, beside the row, when `open`: 跟随全局, the five automatic orders,
+    /// and 升序 / 降序 once `folder` sorts on its own. Picking the order it has flips it, as the
+    /// global rows do.
+    pub(crate) fn folder_sort_sub(&self, folder: &str, open: bool, _set: SortSubSet, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = SORT_ROW.with(|r| r.get()).filter(|_| open && self.folder_page.sort != PageSort::Manual);
+        let Some(row) = row else { SORT_SUB.with(|s| s.set(None)); return None };
+        let pad = px(crate::design::menu::PAD);
+        // the menu's span across, its top a row's padding above this one: the first row levels with it
+        let span = Bounds::new(point(row.left() - pad, row.top() - pad), size(row.size.width + pad * 2., px(0.)));
         let own = self.folder_page.own_sort(folder);
-        let scope = crate::settings::tr("文件夹", "Folder");
-        let (follow, m2) = (folder.to_string(), folder.to_string());
-        menu = menu.child(MenuLabel::new(crate::settings::tr("仅对此文件夹", "This folder only")))
-            .child(MenuItem::new("folder-sort-follow").label(crate::settings::tr("跟随全局", "Follow global")).checked(own.is_none()).disabled(manual)
-                .on_click(cx.listener(move |w, _, _, cx| { if w.folder_page.sort == PageSort::Manual { return; } w.set_folder_sort(&follow, None, cx) })));
+        let follow = folder.to_string();
+        let mut sub = Popover::new("folder-sort-sub").menu().submenu().w(px(crate::design::menu_w::SM))
+            .child(canvas(|b, _, _| SORT_SUB.with(|s| s.set(Some(b))), |_, _, _, _| {}).absolute().inset_0())
+            .child(MenuItem::new("folder-sort-follow").label(crate::settings::tr("跟随全局", "Follow global")).checked(own.is_none())
+                .on_click(cx.listener(move |w, _, _, cx| w.set_folder_sort(&follow, None, cx))))
+            .child(MenuSeparator::new());
         for (index, field) in [PageSort::Visited, PageSort::Modified, PageSort::Created, PageSort::Title, PageSort::Kind].into_iter().enumerate() {
-            let f = m2.clone();
-            let label = format!("{scope} · {}", crate::settings::label(field.label()));
-            menu = menu.child(MenuItem::new(SharedString::from(format!("folder-sort-{index}"))).label(label)
-                .checked(own.is_some_and(|s| s.field == field)).disabled(manual)
+            let f = folder.to_string();
+            sub = sub.child(MenuItem::new(SharedString::from(format!("folder-sort-{index}"))).label(crate::settings::label(field.label()))
+                .checked(own.is_some_and(|s| s.field == field))
                 .on_click(cx.listener(move |w, _, _, cx| {
-                    if w.folder_page.sort == PageSort::Manual { return; }
-                    let dir = w.folder_page.own_sort(&f).map_or_else(|| field.default_dir(), |s| if s.field == field { s.dir.flip() } else { field.default_dir() });
+                    let dir = match w.folder_page.own_sort(&f) { Some(s) if s.field == field => s.dir.flip(), _ => field.default_dir() };
                     w.set_folder_sort(&f, Some(SortSpec { field, dir }), cx);
                 })));
         }
         if let Some(spec) = own {
-            menu = menu.child(MenuSeparator::new());
+            sub = sub.child(MenuSeparator::new());
             for (index, dir) in [SortDir::Asc, SortDir::Desc].into_iter().enumerate() {
-                let f = m2.clone();
-                let label = format!("{scope} · {}", dir.label());
-                menu = menu.child(MenuItem::new(SharedString::from(format!("folder-dir-{index}"))).label(label).checked(spec.dir == dir).disabled(manual)
-                    .on_click(cx.listener(move |w, _, _, cx| { if w.folder_page.sort == PageSort::Manual { return; } w.set_folder_sort(&f, Some(SortSpec { field: spec.field, dir }), cx) })));
+                let f = folder.to_string();
+                sub = sub.child(MenuItem::new(SharedString::from(format!("folder-dir-{index}"))).label(dir.label()).checked(spec.dir == dir)
+                    .on_click(cx.listener(move |w, _, _, cx| w.set_folder_sort(&f, Some(SortSpec { field: spec.field, dir }), cx))));
             }
         }
-        menu
+        Some(deferred(crate::design::beside(span, 4., false).child(sub)).with_priority(2).into_any_element())
     }
 
     /// Pick a sort field. Picking the current one flips 升序 / 降序; picking
@@ -1064,8 +1122,9 @@ impl Workspace {
         release_visits(None);
         // Settings from before directions existed keep the order they used to show.
         self.folder_page.sort_dir = s.page_sort_dir.as_deref().map(SortDir::of).unwrap_or_else(|| self.folder_page.sort.default_dir());
-        // 文件夹级排序: unknown fields are ignored, stale folder ids stay saved but unused.
+        // 文件夹级排序: unknown orders are not used, and they and stale folder ids are saved back as they were.
         self.folder_page.overrides = Rc::new(parse_folder_sorts(&s.folder_sorts));
+        self.folder_page.saved_sorts = s.folder_sorts;
         self.store.set_place_by_hand(self.folder_page.sort == PageSort::Manual);
     }
 
@@ -1074,7 +1133,7 @@ impl Workspace {
         s.page_folders_first = self.folder_page.folders_first;
         (s.page_list, s.page_sort) = (!self.folder_page.grid, Some(self.folder_page.sort.key().to_string()));
         s.page_sort_dir = Some(self.folder_page.sort_dir.key().to_string());
-        s.folder_sorts = save_folder_sorts(&self.folder_page.overrides);
+        s.folder_sorts = self.folder_page.saved_sorts.clone();
         self.store.set_place_by_hand(self.folder_page.sort == PageSort::Manual);
         if let Err(e) = self.store.save_settings(&s) { eprintln!("无法保存文件夹视图：{e}"); }
     }
@@ -1348,6 +1407,7 @@ impl Workspace {
         if self.folder_page.view_menu && let Some(b) = self.folder_page.anchor("page-view") {
             let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
             out.push(place(pos, corner, self.view_menu(cx)));
+            if let Some(folder) = self.folder_current.as_deref() { out.extend(self.folder_sort_sub(folder, self.folder_page.sort_sub, view_sort_sub(), cx)); }
         }
         out
     }
@@ -1356,7 +1416,7 @@ impl Workspace {
 #[cfg(test)]
 mod sort_tests {
     // Not `use super::*`: it would bring in gpui's `test` attribute macro.
-    use super::{FolderPage, Order, PageSort, SortDir, SortSpec, level_of, parse_folder_sorts, save_folder_sorts, sort_entries, hold, release_visits, held_generation};
+    use super::{FolderPage, Order, PageSort, SortDir, SortSpec, level_of, parse_folder_sorts, sort_entries, hold, release_visits, held_generation};
     use crate::store::Entry;
 
     fn page(id: &str, title: &str, modified: u64, created: u64, order: u64, folder: bool) -> Entry {
@@ -1576,6 +1636,10 @@ mod sort_tests {
         assert_eq!(order(Some("b")), Order { field: PageSort::Kind, dir: SortDir::Desc, folders_first: false });
         assert_eq!(order(Some("c")), Order { field: PageSort::Kind, dir: SortDir::Desc, folders_first: false });
         assert_eq!(order(Some("d")), Order { field: PageSort::Title, dir: SortDir::Desc, folders_first: false });
+        // What a column header edits: the folder set on its own nearest up, else (None) the global.
+        assert_eq!(fp.sort_owner(Some("c"), &entries), Some("b"));
+        assert_eq!(fp.sort_owner(Some("a"), &entries), Some("a"));
+        assert_eq!(fp.sort_owner(Some("d"), &entries), None);
         // 文件夹优先 stays the global switch: an override changes only field and direction.
         let mut fp = fp;
         fp.folders_first = true;
@@ -1607,7 +1671,7 @@ mod sort_tests {
         use crate::store::{FolderSort, Settings};
         let (entries, fp) = tree_fixture();
         // What `save_page_view` writes and `load_page_view` reads back.
-        let s = Settings { folder_sorts: save_folder_sorts(&fp.overrides), ..Default::default() };
+        let s = Settings { folder_sorts: fp.saved_sorts.clone(), ..Default::default() };
         assert_eq!(parse_folder_sorts(&s.folder_sorts), *fp.overrides, "every field and direction comes back");
         // Older settings (no `folder_sorts`) load as none; an unknown field or folder id is ignored.
         let old: Settings = serde_json::from_str(r#"{"home_sort":"title","home_sort_dir":"desc"}"#).unwrap();
@@ -1619,8 +1683,16 @@ mod sort_tests {
         let parsed = parse_folder_sorts(&junk.folder_sorts);
         assert_eq!(parsed.get("odd"), None, "an unknown field is not a sort");
         assert_eq!(parsed.get("sideways"), Some(&SortSpec { field: PageSort::Created, dir: SortDir::Desc }), "an unknown direction is the field's first");
-        // A stale id is kept in the map (so its folder gets it back) and used by no level with these entries.
+        // What a newer build wrote stays through a save here; a folder set here replaces its entry.
         let mut fp = fp;
+        fp.saved_sorts = junk.folder_sorts.clone();
+        fp.overrides = std::rc::Rc::new(parsed);
+        fp.set_override("sideways", Some(SortSpec { field: PageSort::Title, dir: SortDir::Asc }));
+        fp.set_override("gone", None);
+        assert_eq!(fp.saved_sorts.get("odd"), junk.folder_sorts.get("odd"), "an order this build does not know is saved back");
+        assert_eq!(fp.saved_sorts.get("sideways").and_then(|s| s.sort.as_deref()), Some("title"));
+        assert!(!fp.saved_sorts.contains_key("gone"));
+        // A stale id is kept in the map (so its folder gets it back) and used by no level with these entries.
         fp.set_override("stale-folder", Some(SortSpec { field: PageSort::Modified, dir: SortDir::Asc }));
         for parent in [None, Some("a"), Some("b"), Some("c"), Some("d")] {
             assert_ne!(fp.effective_order(parent, &entries).field, PageSort::Modified, "a folder not in the library changes nothing");
