@@ -4419,20 +4419,18 @@ mod tests {
     thread_local!(pub static STAY_5: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
 
     #[test]
-    fn someone_new_gets_quiet_notes_and_an_old_library_stays_the_default() {
+    fn someone_new_gets_their_own_library_and_it_stays_the_default() {
         let docs = crate::vfs::temp_dir().join(format!("fdl-test-docs-{}", uuid::Uuid::new_v4()));
         crate::vfs::create_dir_all(&docs).unwrap();
-        assert_eq!(Store::default_in(&docs), docs.join("Quiet Notes"), "a new install");
-        crate::vfs::create_dir_all(docs.join("Quiet.md")).unwrap();
-        assert_eq!(Store::default_in(&docs), docs.join("Quiet.md"), "a library builds before made, at the default place");
-        crate::vfs::create_dir_all(docs.join("Quiet Notes").join(INTERNAL)).unwrap();
-        assert_eq!(Store::default_in(&docs), docs.join("Quiet.md"), "both there: the old one, nothing doubled");
+        // local-fs, never Quiet.md's library: a new install makes one of its own in Documents.
+        assert_eq!(Store::default_in(&docs), docs.join("local-fs"), "a new install");
+        crate::vfs::create_dir_all(docs.join("local-fs")).unwrap();
+        assert_eq!(Store::default_in(&docs), docs.join("local-fs"), "the library made on first launch");
         let elsewhere = docs.join("Elsewhere");
         assert_eq!(Store::chosen(Some(elsewhere.clone()), || Store::default_in(&docs)), elsewhere, "library.json's place, whatever is in Documents");
-        assert_eq!(Store::chosen(Some("relative".into()), || Store::default_in(&docs)), docs.join("Quiet.md"), "a pointer that isn't a place: the default");
-        // Earlier builds read only library.json and look in Quiet.md without it: anywhere else is written down.
-        assert!(Store::needs_no_pointer(&docs.join("Quiet.md"), &docs));
-        assert!(!Store::needs_no_pointer(&docs.join("Quiet Notes"), &docs) && !Store::needs_no_pointer(&elsewhere, &docs));
+        assert_eq!(Store::chosen(Some("relative".into()), || Store::default_in(&docs)), docs.join("local-fs"), "a pointer that isn't a place: the default");
+        assert!(Store::needs_no_pointer(&docs.join("local-fs"), &docs));
+        assert!(!Store::needs_no_pointer(&elsewhere, &docs));
         let _ = crate::vfs::remove_dir_all(&docs);
     }
 
