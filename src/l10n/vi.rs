@@ -1,7 +1,7 @@
 //! Tiếng Việt. Keys are the Chinese strings in the source (see `l10n`).
 //! `python3 tools/l10n/keys.py --missing vi` lists what is left to translate.
 pub(super) const STRINGS: &[(&str, &str)] = &[
-    ("关于 Quiet", "Về Quiet"),
+    ("关于 local-fs", "Về local-fs"),
     ("设置…", "Cài đặt…"),
     ("服务", "Dịch vụ"),
     ("隐藏 Quiet", "Ẩn Quiet"),

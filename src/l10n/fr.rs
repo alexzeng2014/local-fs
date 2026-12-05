@@ -1,7 +1,7 @@
 //! Français. Keys are the Chinese strings in the source (see `l10n`).
 //! `python3 tools/l10n/keys.py --missing fr` lists what is left to translate.
 pub(super) const STRINGS: &[(&str, &str)] = &[
-    ("关于 Quiet", "À propos de Quiet"),
+    ("关于 local-fs", "À propos de local-fs"),
     ("设置…", "Réglages…"),
     ("服务", "Services"),
     ("隐藏 Quiet", "Masquer Quiet"),

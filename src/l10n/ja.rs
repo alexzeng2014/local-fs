@@ -1,7 +1,7 @@
 //! 日本語. Keys are the Chinese strings in the source (see `l10n`).
 //! `python3 tools/l10n/keys.py --missing ja` lists what is left to translate.
 pub(super) const STRINGS: &[(&str, &str)] = &[
-    ("关于 Quiet", "Quiet について"),
+    ("关于 local-fs", "local-fs について"),
     ("设置…", "設定…"),
     ("服务", "サービス"),
     ("隐藏 Quiet", "Quiet を非表示"),

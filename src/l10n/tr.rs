@@ -1,7 +1,7 @@
 //! Türkçe. Keys are the Chinese strings in the source (see `l10n`).
 //! `python3 tools/l10n/keys.py --missing tr` lists what is left to translate.
 pub(super) const STRINGS: &[(&str, &str)] = &[
-    ("关于 Quiet", "Quiet Hakkında"),
+    ("关于 local-fs", "local-fs Hakkında"),
     ("设置…", "Ayarlar…"),
     ("服务", "Servisler"),
     ("隐藏 Quiet", "Quiet'i Gizle"),

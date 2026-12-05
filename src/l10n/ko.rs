@@ -1,7 +1,7 @@
 //! 한국어. Keys are the Chinese strings in the source (see `l10n`).
 //! `python3 tools/l10n/keys.py --missing ko` lists what is left to translate.
 pub(super) const STRINGS: &[(&str, &str)] = &[
-    ("关于 Quiet", "Quiet에 관하여"),
+    ("关于 local-fs", "local-fs에 관하여"),
     ("设置…", "설정…"),
     ("服务", "서비스"),
     ("隐藏 Quiet", "Quiet 가리기"),
