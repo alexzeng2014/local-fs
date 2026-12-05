@@ -108,9 +108,15 @@ impl Workspace {
                     })));
             }
         }
-        menu.child(MenuSeparator::new()).child(MenuItem::new("page-folders-first").label(tr("文件夹优先", "Folders first")).checked(self.folder_page.folders_first && self.folder_page.sort != PageSort::Manual)
+        menu = menu.child(MenuSeparator::new()).child(MenuItem::new("page-folders-first").label(tr("文件夹优先", "Folders first")).checked(self.folder_page.folders_first && self.folder_page.sort != PageSort::Manual)
             .when(self.folder_page.sort == PageSort::Manual, |d| d.opacity(0.4))
-            .on_click(cx.listener(|w, _, _, cx| { if w.folder_page.sort == PageSort::Manual { return; } w.folder_page.folders_first = !w.folder_page.folders_first; w.save_page_view(); w.folder_page.view_menu = false; cx.notify(); })))
+            .on_click(cx.listener(|w, _, _, cx| { if w.folder_page.sort == PageSort::Manual { return; } w.folder_page.folders_first = !w.folder_page.folders_first; w.save_page_view(); w.folder_page.view_menu = false; cx.notify(); })));
+        // 文件夹级排序: the same menu, the rows that sort the open folder alone.
+        if let Some(folder) = self.folder_current.clone() {
+            menu = menu.child(MenuSeparator::new());
+            menu = self.folder_sort_rows(&folder, menu, cx);
+        }
+        menu
     }
 
     /// 显示 (Finder's and Notion's view options): 视图 and 排序 in one menu.

@@ -271,6 +271,9 @@ impl Workspace {
                 .when(self.store.folder_top_keeps_name(key), |m| m.child(row("rr-rename", "pen-line", tr("重命名", "Rename")).disabled(true).description(tr("这个文件夹保持原名", "This folder keeps its name"))))
                 .child(row("rr-reveal", "folder", show_in_files()).on_click(cx.listener(move |w, _, _, cx| { w.row_menu = None; cx.reveal_path(&path); cx.notify(); })))
                 .child(crate::design::MenuSeparator::new());
+            // 文件夹级排序 for this top-level folder's top level, as a folder's row has it.
+            menu = self.folder_sort_rows(&m.id, menu, cx);
+            menu = menu.child(crate::design::MenuSeparator::new());
         }
         menu = menu.child(row("rr-remove", "x", tr("从侧栏移除", "Remove from sidebar")).on_click(cx.listener(move |w, _, _, cx| {
             w.row_menu = None;

@@ -249,6 +249,17 @@ pub struct FolderLook {
     pub doc_size: Option<String>,
 }
 
+/// A folder's own sort (文件夹级排序): the same field keys and direction keys as
+/// `page_sort` / `page_sort_dir` ("title", "modified" …, "asc" / "desc"). A value this
+/// build does not know is read as absent rather than guessed (`folder_page::parse_folder_sorts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderSort {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+}
+
 /// Window-level UI state: `.quiet/settings.json`, except the window sizes,
 /// which belong to this computer.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -276,6 +287,12 @@ pub struct Settings {
     pub page_folders_first: bool,
     #[serde(default, rename = "home_manual_initialized")]
     pub manual_initialized: bool,
+    /// 文件夹级排序: a folder's own 排序方式和方向, by folder id; a folder set here — and
+    /// everything in it — sorts by this, and one not set here follows its nearest set
+    /// parent, else the global `page_sort`. Kept through writes of the other fields, and
+    /// an id no folder has is left as it is and simply not used.
+    #[serde(default, rename = "folder_sorts", skip_serializing_if = "HashMap::is_empty")]
+    pub folder_sorts: HashMap<String, FolderSort>,
     /// Main window size, remembered like the quick note window's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window_size: Option<[f32; 2]>,

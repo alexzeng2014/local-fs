@@ -36,11 +36,20 @@ fn top_slot(rows: &[Row], g: &[f32], y: f32) -> usize {
 #[derive(Clone)]
 struct Row { entry: Rc<Entry>, depth: usize }
 
-/// The tree's rows, kept while the entries (`key`: their `generation`), order and
+/// The tree's rows, kept while the entries (`key`: their `generation`), order, the
+/// folders' own sorts (`overrides`: a new map on every change) and
 /// expanded folders stay as they were: building them
 /// walks every entry, most of a frame in a vault of 15,000 notes.
 #[derive(Default)]
-struct RowCache { key: (u64, u64), order: Option<crate::folder_page::Order>, expanded: HashSet<String>, rows: Rc<Vec<Row>>, by_id: Rc<Vec<usize>>, parents: HashSet<String> }
+struct RowCache {
+    key: (u64, u64),
+    order: Option<crate::folder_page::Order>,
+    overrides: Rc<crate::folder_page::FolderSorts>,
+    expanded: HashSet<String>,
+    rows: Rc<Vec<Row>>,
+    by_id: Rc<Vec<usize>>,
+    parents: HashSet<String>,
+}
 
 /// A row whose middle a drop goes into: a plain folder. A document, one with child pages (#357)
 /// too, only opens a slot before or after it (#418): dropping on a page reorders, never nests.
@@ -252,16 +261,18 @@ pub(crate) fn faded(shadows: Vec<BoxShadow>, a: f32) -> Vec<BoxShadow> {
 impl Workspace {
     fn drag_rows(&self) -> Rc<Vec<Row>> {
         let (key, order) = (self.list_key(), self.folder_page.order());
+        // 文件夹级排序 travels with the rows: a new map (`set_override`) is a new `Rc`.
+        let overrides = self.folder_page.overrides().clone();
         let mut c = self.folder_drag.rows.borrow_mut();
-        if c.key != key || c.order != Some(order) || c.expanded != self.expanded {
-            c.rows = crate::tree::Tree::with_order(&self.entries, Some(order)).rows(|id| self.expanded.contains(id)).into_iter()
+        if c.key != key || c.order != Some(order) || !Rc::ptr_eq(&c.overrides, &overrides) || c.expanded != self.expanded {
+            c.rows = crate::tree::Tree::with_overrides(&self.entries, Some(order), Some(&overrides)).rows(|id| self.expanded.contains(id)).into_iter()
                 .map(|(e, depth)| Row { entry: Rc::new(crate::tree::face(e)), depth }).collect::<Vec<_>>().into();
             // A folder's 正文 is its own row, not something inside it.
             let notes: HashSet<&str> = self.entries.iter().filter_map(|e| e.note.as_deref()).collect();
             let parents = self.entries.iter().filter(|e| !notes.contains(e.id.as_str())).filter_map(|e| e.meta.parent.clone()).collect();
             let mut by_id: Vec<usize> = (0..c.rows.len()).collect();
             by_id.sort_by(|&a, &b| c.rows[a].entry.id.cmp(&c.rows[b].entry.id));
-            *c = RowCache { by_id: by_id.into(), key, order: Some(order), expanded: self.expanded.clone(), rows: std::mem::take(&mut c.rows), parents };
+            *c = RowCache { by_id: by_id.into(), key, order: Some(order), overrides, expanded: self.expanded.clone(), rows: std::mem::take(&mut c.rows), parents };
         }
         let Some(drag) = self.folder_drag.active.as_ref().filter(|d| d.started) else { return c.rows.clone() };
         Rc::new(c.rows.iter().filter(|r| !drag.excluded.contains(&r.entry.id)).cloned().collect())
