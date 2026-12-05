@@ -93,6 +93,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("手动排序", "Ordre manuel"),
     ("初始化手动排序", "Initialiser l’ordre manuel"),
     ("文件夹优先", "Dossiers en premier"),
+    ("仅此文件夹", "Ce dossier uniquement"),
+    ("跟随全局", "Suivre le réglage global"),
     ("<{tag}> 已保留的内容", "<{tag}> Contenu conservé"),
     ("一次最多选择 {} 项", "Vous pouvez sélectionner jusqu’à {} éléments à la fois"),
     ("已选 {n} 项", "{n|one:# sélectionné|other:# sélectionnés}"),

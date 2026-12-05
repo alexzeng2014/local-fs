@@ -330,7 +330,7 @@ impl Workspace {
         let tree = Tree::new(&self.entries);
         let from = self.move_source(&dlg.ids).map(|k| self.folder_name(&k));
         let hidden: HashSet<String> = dlg.ids.iter().flat_map(|id| tree.subtree(id)).collect();
-        let q = dlg.search.read(cx).text.trim().to_lowercase();
+        let q = dlg.search.read(cx).query().trim().to_lowercase();
         let border = crate::design::color::border();
 
         let search = Field::new("move-search")
@@ -429,7 +429,7 @@ impl Workspace {
                 );
             }
         } else {
-            let hits: Vec<&Entry> = self.entries.iter().filter(|e| e.meta.folder.is_some() && !hidden.contains(&e.id) && display_title(&e.title).to_lowercase().contains(&q)).collect();
+            let hits: Vec<&Entry> = self.entries.iter().filter(|e| e.meta.folder.is_some() && !hidden.contains(&e.id) && { let t = display_title(&e.title); t.to_lowercase().contains(&q) || fdl_core::spell::matches(&t, &q) }).collect();
             if hits.is_empty() {
                 list = list.child(div().pt(px(80.)).flex().justify_center().text_size(px(theme::ui_font())).text_color(Theme::text_caption()).child(crate::settings::text("无搜索结果")));
             }

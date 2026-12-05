@@ -300,6 +300,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("手动排序", "Thứ tự thủ công"),
     ("初始化手动排序", "Khởi tạo thứ tự thủ công"),
     ("文件夹优先", "Ưu tiên thư mục"),
+    ("仅此文件夹", "Chỉ thư mục này"),
+    ("跟随全局", "Theo cài đặt chung"),
     ("<{tag}> 已保留的内容", "<{tag}> Nội dung đã giữ lại"),
     ("一次最多选择 {} 项", "Mỗi lần chọn tối đa {} mục"),
     ("已选 {n} 项", "Đã chọn {n} mục"),

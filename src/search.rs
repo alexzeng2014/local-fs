@@ -197,6 +197,8 @@ struct Folded {
     body: Arc<str>,
     title_l: Option<String>,
     body_l: Option<Box<str>>,
+    /// The title in 拼音, where it has Chinese (#563).
+    spelling: Option<fdl_core::spell::Spelling>,
 }
 
 impl Folded {
@@ -209,6 +211,7 @@ impl Folded {
             body: e.body.clone(),
             title_l: (title_l != e.title).then_some(title_l),
             body_l: (*body_l != *e.body).then(|| body_l.into()),
+            spelling: fdl_core::spell::spelling(&e.title),
         }
     }
     fn title_l(&self) -> &str { self.title_l.as_deref().unwrap_or(&self.title) }
@@ -276,7 +279,9 @@ impl SearchCache {
             for (i, d) in self.docs.iter().enumerate() {
                 // A folder with a 正文 is found as that document (#357), not twice.
                 if entries[i].note.is_some() || twins[i] { continue; }
-                if hit(&d.title, d.title_l()) {
+                // A Chinese title by its 拼音 too, where case doesn't count, from two letters on (#563).
+                let pinyin = !o.case && q.chars().count() > 1 && d.spelling.as_ref().is_some_and(|s| s.finds(q));
+                if hit(&d.title, d.title_l()) || pinyin {
                     rows.push(i)
                 } else if !o.title_only && hit(&d.body, d.body_l()) {
                     body.push(i)
@@ -774,6 +779,18 @@ mod tests {
             .collect();
         hits.sort_by_key(|(rank, _)| *rank);
         hits.into_iter().map(|(_, i)| i).collect()
+    }
+
+    #[test]
+    fn chinese_titles_are_found_by_pinyin() {
+        let entries = vec![entry("a", "读书笔记", ""), entry("b", "Notes", "dsbj"), entry("c", "笔记 2026", "")];
+        let mut cache = SearchCache::default();
+        let rows = |cache: &mut SearchCache, q: &str| cache.rows(&entries, q, vec![false; 3]).rows.clone();
+        assert_eq!(rows(&mut cache, "dsbj"), [0, 1]);
+        assert_eq!(rows(&mut cache, "biji"), [0, 2]);
+        assert_eq!(rows(&mut cache, "bj 2026"), [2]);
+        // one letter: as written only
+        assert_eq!(rows(&mut cache, "d"), [1]);
     }
 
     #[test]

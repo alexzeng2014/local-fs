@@ -401,7 +401,7 @@ enum Choice { New, Note(String) }
 /// notes whose titles have it, by title.
 fn choices(index: &HashMap<String, NoteInfo>, query: &str, new: bool) -> Vec<Choice> {
     let query = query.trim().to_lowercase();
-    let mut notes: Vec<(&String, &NoteInfo)> = index.iter().filter(|(_, n)| query.is_empty() || n.title.to_lowercase().contains(&query)).collect();
+    let mut notes: Vec<(&String, &NoteInfo)> = index.iter().filter(|(_, n)| query.is_empty() || (n.title.to_lowercase().contains(&query) || fdl_core::spell::matches(&n.title, &query))).collect();
     notes.sort_by(|a, b| field::text_cmp(&a.1.title, &b.1.title).then(a.0.cmp(b.0)));
     new.then_some(Choice::New).into_iter().chain(notes.into_iter().take(200).map(|(rel, _)| Choice::Note(rel.clone()))).collect()
 }
@@ -425,7 +425,7 @@ fn take(v: &mut TableView, cell: CellId, c: Choice, window: &mut Window, cx: &mu
 
 /// Enter in the picker's search box.
 pub(crate) fn pick_first(v: &mut TableView, cell: CellId, new: bool, window: &mut Window, cx: &mut Context<TableView>) {
-    let query = v.aux.read(cx).text.clone();
+    let query = v.aux.read(cx).query().into_owned();
     let rows = choices(&v.notes.index, &query, new);
     if let Some(c) = first(&rows, &query).cloned() { take(v, cell, c, window, cx); }
 }
@@ -433,7 +433,7 @@ pub(crate) fn pick_first(v: &mut TableView, cell: CellId, new: bool, window: &mu
 /// The library's documents, narrowed by what is typed; a click points the cell at one. Opened from an
 /// empty cell, 新建笔记 heads the list.
 pub(crate) fn pick_popup(v: &TableView, rec: RecId, fid: FieldId, new: bool, cx: &Context<TableView>) -> AnyElement {
-    let query = v.aux.read(cx).text.clone();
+    let query = v.aux.read(cx).query().into_owned();
     let rows = choices(&v.notes.index, &query, new);
     let hit = first(&rows, &query).cloned();
     let mut list = crate::design::scroll::make_room(div().id("tb-note-list").max_h(px(320.)).overflow_y_scroll().track_scroll(&crate::design::scroll::handle("tb-note-list")).flex().flex_col(), "tb-note-list", crate::design::menu::PAD);

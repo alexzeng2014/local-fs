@@ -279,6 +279,11 @@ impl TextField {
     /// The selection (byte offsets; empty: the caret).
     pub fn selection(&self) -> Range<usize> { self.sel.clone() }
 
+    /// What is typed, without what an input method is still composing (the letters of 拼音
+    /// before a word is chosen): what a list filters by, so it holds still while a word is
+    /// picked (#563).
+    pub fn query(&self) -> std::borrow::Cow<'_, str> { without_marked(&self.text, self.marked8()) }
+
     pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
@@ -595,6 +600,11 @@ fn range8(s: &str, r: &Range<usize>) -> Range<usize> {
     from16(s, r.start).min(e)..e
 }
 
+/// `s` without the composition `marked` (live, from `live_marked`).
+fn without_marked(s: &str, marked: Option<Range<usize>>) -> std::borrow::Cow<'_, str> {
+    match marked { Some(r) if !r.is_empty() => format!("{}{}", &s[..r.start], &s[r.end..]).into(), _ => s.into() }
+}
+
 /// The composition still in the text: a stale one (the text changed under it) reads as none.
 pub(crate) fn live_marked(s: &str, marked: Option<Range<usize>>) -> Option<Range<usize>> { marked.filter(|r| clamp_range(s, r.clone()) == *r) }
 
@@ -826,6 +836,18 @@ mod tests {
         // a new step: the redo is gone
         h.remember(at("改过了"), 0, false);
         assert_eq!(h.step(false, at("")), None);
+    }
+
+    /// #563: a list filters by what is typed, not the 拼音 still being composed after it.
+    #[core::prelude::v1::test]
+    fn the_query_leaves_out_the_composition() {
+        let (mut text, mut sel, mut marked) = ("笔记".to_string(), 6..6, None);
+        for n in 1..=3 {
+            (sel, marked) = compose(&mut text, &sel, marked, None, &"xia"[..n], Some(n..n));
+        }
+        assert_eq!(text, "笔记xia");
+        assert_eq!((without_marked(&text, live_marked(&text, marked)).as_ref(), sel), ("笔记", 9..9));
+        assert_eq!(without_marked(&text, None), "笔记xia");
     }
 
     /// #505: 「xia」 composing, the field emptied under it (⌘X, Backspace…), then the input method

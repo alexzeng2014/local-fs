@@ -1103,7 +1103,7 @@ impl Editor {
             Some(BlockKind::Code { lang, .. }) => lang.clone(),
             _ => String::new(),
         };
-        let q = self.lang_field.read(cx).text.clone();
+        let q = self.lang_field.read(cx).query().into_owned();
         let langs = menus::filter_languages(&q);
         let lang_scroll = crate::design::scroll::handle("lang-list");
         let mut list = crate::design::scroll::make_room(div().id("lang-list").max_h(px(288.)).overflow_y_scroll().track_scroll(&lang_scroll).flex().flex_col(), "lang-list", PAD);

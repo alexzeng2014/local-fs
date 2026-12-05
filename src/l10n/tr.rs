@@ -93,6 +93,8 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("手动排序", "Özel sıralama"),
     ("初始化手动排序", "Özel sıralamayı başlat"),
     ("文件夹优先", "Önce klasörler"),
+    ("仅此文件夹", "Yalnızca bu klasör"),
+    ("跟随全局", "Genel ayarı izle"),
     ("<{tag}> 已保留的内容", "<{tag}> Korunan içerik"),
     ("一次最多选择 {} 项", "Tek seferde en fazla {} öğe seçebilirsiniz"),
     ("已选 {n} 项", "{n|one:# seçildi|other:# seçildi}"),

@@ -447,7 +447,7 @@ impl Editor {
             cx.subscribe_in(&emoji_field, window, |this, _, ev: &TextFieldEvent, window, cx| this.on_emoji_field(ev, window, cx)),
             cx.subscribe_in(&lang_field, window, |this, _, ev: &TextFieldEvent, window, cx| {
                 let Some(Menu::Lang { block, selected }) = this.menu.clone() else { return };
-                let n = menus::filter_languages(&this.lang_field.read(cx).text).len();
+                let n = menus::filter_languages(&this.lang_field.read(cx).query()).len();
                 match ev {
                     TextFieldEvent::Changed => this.menu = Some(Menu::Lang { block, selected: 0 }),
                     TextFieldEvent::Up if n > 0 => {
@@ -455,7 +455,7 @@ impl Editor {
                     }
                     TextFieldEvent::Down if n > 0 => this.menu = Some(Menu::Lang { block, selected: (selected + 1) % n }),
                     TextFieldEvent::Submit => {
-                        if let Some(l) = menus::filter_languages(&this.lang_field.read(cx).text).get(selected) {
+                        if let Some(l) = menus::filter_languages(&this.lang_field.read(cx).query()).get(selected) {
                             this.set_lang(block, l, window, cx);
                         }
                         return;

@@ -100,7 +100,7 @@ pub fn callout_emoji_height(first: Option<&BlockKind>) -> f32 {
 
 impl Editor {
     pub(super) fn emoji_query(&self, cx: &App) -> String {
-        self.emoji_field.read(cx).text.trim().to_string()
+        self.emoji_field.read(cx).query().trim().to_string()
     }
 
     /// Click on a trigger: open the picker, or close it if it is open there.

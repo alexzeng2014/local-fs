@@ -256,7 +256,7 @@ impl Editor {
         let q = q.to_lowercase();
         let level = |id: BlockId| match self.core.block(id).map(|b| &b.kind) { Some(BlockKind::Heading { level, .. }) => *level, _ => 1 };
         crate::markdown::heading_anchors(&self.core.doc).into_iter()
-            .filter(|(_, text, slug)| !text.is_empty() && (text.to_lowercase().contains(&q) || slug.contains(&q)))
+            .filter(|(_, text, slug)| !text.is_empty() && (text.to_lowercase().contains(&q) || slug.contains(&q) || fdl_core::spell::matches(text, &q)))
             .take(8).map(|(id, text, slug)| (id, level(id), text, slug)).collect()
     }
 
