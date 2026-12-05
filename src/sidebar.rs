@@ -767,6 +767,7 @@ impl Workspace {
         let sub_doc = m.id.clone();
         let conv = doc.clone();
         let sub_bounds = self.row_sub_bounds.clone();
+        let menu_bounds = self.row_menu_bounds.clone();
         // The row menu leaves out the cloud entries 在新标签页打开, 分享,
         // 复制链接, 添加快捷方式到, 转移所有权, 设置密级.
         let menu = Popover::new("row-menu")
@@ -844,8 +845,12 @@ impl Workspace {
             Anchor::BottomLeft | Anchor::BottomRight => f32::from(origin.y) - menu_h.min(room),
             _ => f32::from(origin.y),
         } + f32::from(scrolled.offset().y);
+        // the menu as it was laid out: the submenu hangs from its real edge, wherever the window put it
+        let record_bounds = menu_bounds.clone();
+        let menu_box = div().relative().child(menu.fit(room).scroll(&scrolled))
+            .child(canvas(move |b, _, _| record_bounds.set(Some(b)), |_, _, _, _| {}).absolute().size_full());
         let mut out = vec![
-            deferred(anchored().anchor(corner).position(origin).snap_to_window_with_margin(px(8.)).child(menu.fit(room).scroll(&scrolled)))
+            deferred(anchored().anchor(corner).position(origin).snap_to_window_with_margin(px(8.)).child(menu_box))
                 .with_priority(2)
                 .into_any_element(),
         ];
@@ -859,10 +864,14 @@ impl Workspace {
                 Anchor::TopRight | Anchor::BottomRight => origin.x - px(menu_w),
                 _ => origin.x,
             };
+            let corner_bounds = match menu_bounds.get() {
+                Some(b) => Bounds::new(point(b.right(), px(top)), size(px(0.), px(0.))),
+                None => Bounds::new(point(left, px(top)), size(px(menu_w), px(0.))),
+            };
             out.push(
                 deferred(
                     // on the right, 4 off the menu; on its left when the right has no room
-                    crate::design::beside(Bounds::new(point(left, px(top)), size(px(menu_w), px(0.))), 4., false).child(
+                    crate::design::beside(corner_bounds, 4., false).child(
                         Popover::new("rm-download-menu")
                             .menu()
                             .submenu()

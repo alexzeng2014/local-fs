@@ -269,7 +269,7 @@ impl DropItem {
 }
 
 /// Renaming in place: a view tab, a table tab.
-pub(crate) enum Rename { Table(TableId), Field(FieldId) }
+pub(crate) enum Rename { Table(TableId), Field(FieldId), View(ViewId) }
 
 /// `TableView::slide`: the springs, and the last frame's time for their step.
 #[derive(Default)]
@@ -756,6 +756,7 @@ impl TableView {
                     let field = self.state.read(cx).doc.base.table(tid).and_then(|t| t.field(f)).cloned();
                     if let Some(mut field) = field.filter(|x| x.name != name) { field.name = name; self.edit(cx, |d| d.change_field(tid, field)); }
                 }
+                Rename::View(v) => { let tid = self.table; self.edit(cx, |d| d.rename_view(tid, v, &name)); }
             }
             cx.emit(TableEvent::Shown);
         }
@@ -786,6 +787,7 @@ impl TableView {
             match r {
                 Rename::Table(t) => base.table(t).map(|t| t.name.clone()),
                 Rename::Field(f) => base.table(self.table).and_then(|t| t.field(f)).map(|f| f.name.clone()),
+                Rename::View(v) => base.table(self.table).and_then(|t| t.view(v)).map(|v| v.name.clone()),
             }
         };
         let Some(name) = name else { return };

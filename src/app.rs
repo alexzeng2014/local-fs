@@ -477,6 +477,8 @@ pub struct Workspace {
     pub search_scroll: ScrollHandle,
     /// Lowercased titles and bodies and the last query's hits, see [`crate::search::SearchCache`].
     pub search_cache: std::cell::RefCell<crate::search::SearchCache>,
+    /// Last-frame bounds of the row menu itself: its 下载 submenu hangs from it.
+    pub row_menu_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Last-frame bounds of the row menu's 下载 submenu.
     pub row_sub_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// 批量操作 mode: the checked docs of 我的文档, in check order.
@@ -820,6 +822,7 @@ impl Workspace {
             list_scroll: ScrollHandle::new(),
             search_scroll: ScrollHandle::new(),
             search_cache: Default::default(),
+            row_menu_bounds: Rc::new(Cell::new(None)),
             row_sub_bounds: Rc::new(Cell::new(None)),
             batch: None,
             batch_top: None,

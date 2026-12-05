@@ -44,7 +44,7 @@ pub(crate) fn bar(v: &TableView, base: &Base, t: &Table, view: &View, cx: &Conte
     let (can_undo, can_redo) = { let d = &v.state.read(cx).doc; (d.can_undo(), d.can_redo()) };
     let divider = || div().flex_none().w(px(1.)).h(px(16.)).mx(px(4.)).bg(line());
     let mut views = div().flex_none().flex().items_center().gap(px(2.)).overflow_hidden();
-    for vw in &t.views { views = views.child(view_tab(view, vw, cx)); }
+    for vw in &t.views { views = views.child(view_tab(v, view, vw, cx)); }
     views = views.child(icon_button("tb-view-add", "plus", false).tip_above(crate::settings::text("新建视图"), None)
         .on_click(cx.listener(|v, _, window, cx| { let tid = v.table; if let Some(id) = v.edit(cx, |d| d.add_view(tid, ViewKind::Grid, "")) { v.show_view(id, window, cx); } })));
     let left = div().flex_none().flex().items_center().gap(px(4.)).min_w_0()
@@ -66,16 +66,21 @@ pub(crate) fn bar(v: &TableView, base: &Base, t: &Table, view: &View, cx: &Conte
 }
 
 /// One view of the table shown, as a tab: its kind's mark and name; the one shown lit.
-fn view_tab(view: &View, vw: &View, cx: &Context<TableView>) -> AnyElement {
+fn view_tab(v: &TableView, view: &View, vw: &View, cx: &Context<TableView>) -> AnyElement {
     let (vid, on) = (vw.id, vw.id == view.id);
+    let renaming = matches!(v.rename, Some(Rename::View(x)) if x == vid);
     let glyph = if vw.kind == ViewKind::Grid { "view-grid" } else { "view-list" };
-    div().id(("tb-view", vid)).flex_none().h(px(28.)).pl(px(10.)).pr(px(if on { 4. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_pointer()
+    div().id(("tb-view", vid)).flex_none().h(px(28.)).pl(px(10.)).pr(px(if on && !renaming { 4. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_pointer()
         .when(on, |d| d.bg(Theme::fill_hover()))
         .when(!on, |d| d.hover(|s| s.bg(Theme::fill_hover())))
         .child(icon(glyph, 14., if on { Theme::primary() } else { Theme::icon() }))
-        .child(div().max_w(px(160.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(if on { Theme::text() } else { Theme::text_caption() }).when(on, |d| d.font_weight(FontWeight::MEDIUM)).child(ui_text(vw.name.clone())))
-        // the view shown has its menu: add, copy or delete a view
-        .when(on, |d| d.child(div().id("tb-view-more").flex_none().size(px(18.)).rounded(px(4.)).flex().items_center().justify_center().hover(|s| s.bg(Theme::fill_hover_strong()))
+        .child(if renaming {
+            rename_frame(div().flex_none().w(px(120.)).h(px(22.)).px(px(6.)), cx).child(div().flex_1().child(v.aux.clone())).into_any_element()
+        } else {
+            div().max_w(px(160.)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(if on { Theme::text() } else { Theme::text_caption() }).when(on, |d| d.font_weight(FontWeight::MEDIUM)).child(ui_text(vw.name.clone())).into_any_element()
+        })
+        // the view shown has its menu: rename, add, copy or delete a view
+        .when(on && !renaming, |d| d.child(div().id("tb-view-more").flex_none().size(px(18.)).rounded(px(4.)).flex().items_center().justify_center().hover(|s| s.bg(Theme::fill_hover_strong()))
             .child(icon("chevron-down", 12., Theme::text_caption()))
             .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -83,7 +88,10 @@ fn view_tab(view: &View, vw: &View, cx: &Context<TableView>) -> AnyElement {
                 v.open_popup(point(ev.position.x, ev.position.y + px(8.)), Popup::ViewMenu(vid), cx);
                 v.popup_corner = Some(Anchor::TopRight);
             }))))
-        .on_click(cx.listener(move |v, _, window, cx| v.show_view(vid, window, cx)))
+        .on_click(cx.listener(move |v, ev: &ClickEvent, window, cx| {
+            if v.rename.is_some() { return; }
+            if ev.click_count() >= 2 { v.begin_rename(Rename::View(vid), window, cx); } else { v.show_view(vid, window, cx); }
+        }))
         .on_mouse_down(MouseButton::Right, cx.listener(move |v, ev: &MouseDownEvent, _, cx| {
             cx.stop_propagation();
             v.open_popup(point(ev.position.x, ev.position.y), Popup::ViewMenu(vid), cx);
@@ -98,6 +106,7 @@ fn view_menu(v: &TableView, t: &Table, vid: ViewId, cx: &Context<TableView>) -> 
     let tid = t.id;
     let only = t.views.len() <= 1;
     shell("tb-view-menu", crate::design::menu_w::SM, v.popup_room(), cx)
+        .child(menu_item("tb-vm-rename", "pen-line", label("重命名视图"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.begin_rename(Rename::View(vid), window, cx); })))
         .child(menu_item("tb-vm-new", "plus", label("新建视图"), false).on_click(cx.listener(move |v, _, window, cx| {
             v.popup = None;
             if let Some(id) = v.edit(cx, |d| d.add_view(tid, ViewKind::Grid, "")) { v.show_view(id, window, cx); }
