@@ -77,6 +77,8 @@ mod sidebar;
 mod local_files;
 mod loading;
 mod local_folders;
+#[cfg(any(windows, target_os = "linux", test))]
+mod single_instance;
 mod sidebar_drag;
 mod sidebar_drop;
 mod folder_card;
@@ -273,9 +275,18 @@ fn main() {
     // the design system's 组件库 panel alone: no library, no main window (src/gallery)
     if gallery::wanted() { return gallery::run(); }
     let scripted = devtools::scripted();
+    // Files opened from the Explorer or the command line are edited in place.
+    let incoming = local_files::Incoming::from_args();
+    // Windows and Linux start a copy for each file opened: the one running takes them (#436).
+    #[cfg(any(windows, target_os = "linux"))]
+    if !scripted {
+        if single_instance::hand_over(&incoming.handoff()) { return }
+        single_instance::listen();
+    }
     // No single-instance guard: copies may share a library (builds tested
-    // side by side). `Store` rereads an index another copy rewrote before
-    // writing its own, and `guides` seeds a new library only once.
+    // side by side; only files opened go to one running, `single_instance`).
+    // `Store` rereads an index another copy rewrote before writing its own,
+    // and `guides` seeds a new library only once.
     // The store asks the system whether a library is in iCloud through this.
     #[cfg(target_os = "macos")]
     store::set_ubiquity_probe(import_sources::ubiquitous);
@@ -299,8 +310,6 @@ fn main() {
         tops
     });
     let app = gpui_platform::application().with_assets(assets::Assets);
-    // Markdown files opened from the Finder or the command line are edited in place.
-    let incoming = local_files::Incoming::from_args();
     let urls = incoming.clone();
     app.on_open_urls(move |u| urls.push_urls(u));
     // macOS keeps running after ⌘W closes the last window (quick notes stay

@@ -253,6 +253,19 @@ pub(crate) fn selection_bar(v: &TableView, _t: &Table, cx: &Context<TableView>) 
         .child(btn("tb-sel-none", "x", "取消选择", false).on_click(cx.listener(|v, _, _, cx| { v.rows_sel.clear(); cx.notify(); })))).into_any_element())
 }
 
+/// The file changed on disk while this copy had edits of its own: saving waits here, with the
+/// two ways out — read the disk's version (dropping these edits), or save over it.
+pub(crate) fn conflict_bar(v: &TableView, cx: &Context<TableView>) -> Option<AnyElement> {
+    let state = v.state.clone();
+    if state.read(cx).conflict.is_none() { return None; }
+    let line = div().flex_none().px(px(12.)).py(px(6.)).flex().items_center().gap(px(8.))
+        .border_b(px(1.)).border_color(Theme::line_divider())
+        .child(div().flex_1().min_w_0().text_color(Theme::text_caption()).child(crate::settings::text("这个文件在磁盘上被改过了，你的修改还没有保存")))
+        .child(ghost_btn("tb-conflict-reload", "refresh", label("重新载入磁盘版本")).on_click(cx.listener(move |_, _, _, cx| state.update(cx, |s, cx| s.reload_discard(cx)))))
+        .child(ghost_btn("tb-conflict-save", "save", label("仍然覆盖保存")).on_click(cx.listener(|v, _, _, cx| v.state.update(cx, |s, cx| s.force_write(cx)))));
+    Some(line.into_any_element())
+}
+
 /// Delete the ticked rows, or else the rows of the selected cells.
 pub(crate) fn delete_rows(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView>) {
     let ids = target_rows(v, None, cx);

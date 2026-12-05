@@ -221,10 +221,22 @@ impl Incoming {
     /// entry's `%U` hands files over as `file://` links).
     pub fn from_args() -> Self {
         let me = Self::default();
-        let (links, paths): (Vec<String>, Vec<String>) = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).partition(|a| is_link(a) || a.starts_with("file://"));
-        me.push_urls(links);
-        me.0.borrow_mut().0.extend(paths.into_iter().map(PathBuf::from).filter(|p| (is_markdown_path(p) && p.fs_is_file()) || p.fs_is_dir()));
+        me.push_args(std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).collect());
         me
+    }
+
+    fn push_args(&self, args: Vec<String>) {
+        let (links, paths): (Vec<String>, Vec<String>) = args.into_iter().partition(|a| is_link(a) || a.starts_with("file://"));
+        self.push_urls(links);
+        self.0.borrow_mut().0.extend(paths.into_iter().map(PathBuf::from).filter(|p| (is_markdown_path(p) && p.fs_is_file()) || p.fs_is_dir()));
+    }
+
+    /// What a copy running opens instead (`single_instance`): the files, by full paths (its
+    /// working folder is another), and the links.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn handoff(&self) -> Vec<String> {
+        let q = self.0.borrow();
+        q.0.iter().filter_map(|p| std::path::absolute(p).ok()?.into_os_string().into_string().ok()).chain(q.1.iter().cloned()).collect()
     }
 
     pub fn push_urls(&self, urls: Vec<String>) {
@@ -245,6 +257,8 @@ impl Incoming {
     /// A link waits until the window has listed its folders: what it names may be in one.
     pub fn deliver(self, cx: &mut App) {
         cx.spawn(async move |cx| loop {
+            #[cfg(any(windows, target_os = "linux"))]
+            self.push_args(crate::single_instance::take());
             let waiting = { let q = self.0.borrow(); !q.0.is_empty() || !q.1.is_empty() };
             if waiting {
                 cx.update(|cx| {

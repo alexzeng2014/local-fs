@@ -55,6 +55,9 @@ pub struct BaseState {
     pub error: Option<SharedString>,
     /// The file as we last read or wrote it (`sqlite::stamp`).
     stamp: Option<u64>,
+    /// The file on disk is not the one we read, and this copy has edits: its stamp. Saving waits
+    /// until the user reads the disk's version or saves over it (`reload_discard` / `force_write`).
+    pub conflict: Option<u64>,
     save: Option<Task<()>>,
     /// A 版本历史 snapshot: shown, never written (an edit changes a copy and is gone).
     pub read_only: bool,
@@ -68,7 +71,7 @@ impl BaseState {
         let s = cx.new(|cx| {
             // a version kept under .quiet/history is history: look, don't touch
             let read_only = path.components().any(|c| c.as_os_str() == ".quiet") && path.components().any(|c| c.as_os_str() == "history");
-            let mut s = BaseState { doc: Doc::default(), path: path.clone(), error: None, stamp: None, save: None, read_only };
+            let mut s = BaseState { doc: Doc::default(), path: path.clone(), error: None, stamp: None, conflict: None, save: None, read_only };
             s.read();
             cx.on_release(|s: &mut BaseState, _| s.write()).detach();
             s
@@ -97,8 +100,15 @@ impl BaseState {
         if self.read_only || self.doc.dirty.is_clean() || self.path.as_os_str().is_empty() { self.doc.dirty = Dirty::default(); return; }
         // never write a new file where one was: it moved or was deleted under us
         if !self.path.exists() { log::error!("数据库文件不在原处，未写入 {}", self.path.display()); return; }
+        // Another copy (or a sync) wrote the file since we read it: this copy's edits would erase
+        // that, so the write waits for the banner's choice.
+        let now = sqlite::stamp(&self.path);
+        if now.is_some() && now != self.stamp {
+            if self.conflict != now { self.conflict = now; log::warn!("数据库在磁盘上改过了，暂停保存 {}（重新载入或覆盖）", self.path.display()); }
+            return;
+        }
         match sqlite::save(&self.path, &self.doc.base, &self.doc.dirty) {
-            Ok(()) => { self.doc.dirty = Dirty::default(); self.stamp = sqlite::stamp(&self.path); }
+            Ok(()) => { self.doc.dirty = Dirty::default(); self.conflict = None; self.stamp = sqlite::stamp(&self.path); }
             Err(e) => log::error!("数据库保存失败 {}: {e}", self.path.display()),
         }
     }
@@ -112,23 +122,50 @@ impl BaseState {
         if !self.doc.dirty.is_clean() && self.save.is_none() {
             self.save = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
-                let _ = this.update(cx, |s, _| s.write());
+                // a write held back (the file changed on disk) shows its banner
+                let _ = this.update(cx, |s, cx| { s.write(); cx.notify(); });
             }));
         }
         cx.notify();
         r
     }
 
-    /// Another program (or another copy of the app) wrote the file: read it
-    /// again, unless we hold changes of our own.
+    /// Another program (or another copy of the app) wrote the file: read it again when this copy
+    /// has nothing of its own to lose, else say so and let the user choose (`conflict`).
     #[cfg(not(target_family = "wasm"))]
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.path.as_os_str().is_empty() || !self.doc.dirty.is_clean() { return; }
+        if self.path.as_os_str().is_empty() { return; }
         let now = sqlite::stamp(&self.path);
-        if now.is_some() && now != self.stamp { self.read(); cx.notify(); }
+        if now.is_none() || now == self.stamp { return; }
+        if self.doc.dirty.is_clean() { self.read(); cx.notify(); }
+        else if self.conflict != now { self.conflict = now; cx.notify(); }
     }
     #[cfg(target_family = "wasm")]
     pub fn refresh(&mut self, _cx: &mut Context<Self>) {}
+
+    /// The banner's 重新载入磁盘版本: read the file as it is now, dropping this copy's edits.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn reload_discard(&mut self, cx: &mut Context<Self>) {
+        self.conflict = None;
+        self.save = None;
+        self.doc.dirty = Dirty::default();
+        self.read();
+        cx.notify();
+    }
+    #[cfg(target_family = "wasm")]
+    pub fn reload_discard(&mut self, cx: &mut Context<Self>) { self.conflict = None; cx.notify(); }
+
+    /// The banner's 仍然覆盖保存: take the disk's version as what we read, and write ours over it.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn force_write(&mut self, cx: &mut Context<Self>) {
+        self.conflict = None;
+        // the disk's version is what this copy now writes from
+        self.stamp = sqlite::stamp(&self.path);
+        self.write();
+        cx.notify();
+    }
+    #[cfg(target_family = "wasm")]
+    pub fn force_write(&mut self, cx: &mut Context<Self>) { self.conflict = None; cx.notify(); }
 
     /// The file moved (its page was renamed): later writes follow it.
     pub fn moved(&mut self, to: &Path, cx: &mut App) {
@@ -841,7 +878,7 @@ impl Render for TableView {
         let main = grid::render(self, base, t, v, window, cx);
         let side = self.expanded.and_then(|r| t.record(r)).map(|r| record::render(self, base, t, v, r, window, cx));
         let body = div().flex_1().min_h_0().flex()
-            .child(div().relative().flex_1().min_w_0().h_full().flex().flex_col().child(main).children(menus::find_bar(self, cx)).children(menus::selection_bar(self, t, cx)))
+            .child(div().relative().flex_1().min_w_0().h_full().flex().flex_col().children(menus::conflict_bar(self, cx)).child(main).children(menus::find_bar(self, cx)).children(menus::selection_bar(self, t, cx)))
             .children(side)
             .children(notes::ask(self, window, cx));
         // In a page, as 飞书 docx embeds a base: one quiet header line (the table's

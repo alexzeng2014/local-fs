@@ -124,12 +124,8 @@ impl Workspace {
         let view = |id: &'static str, ic: &'static str, label: &'static str, grid: bool| MenuItem::new(id).icon(ic).label(label).checked(self.folder_page.grid == grid)
             .on_click(cx.listener(move |w, _, _, cx| { w.folder_page.grid = grid; w.save_page_view(); w.folder_page.view_menu = false; cx.notify(); }));
         let menu = Popover::new("view-menu").menu().w(px(crate::design::menu_w::SM))
-<<<<<<< HEAD
-            .on_mouse_down_out(cx.listener(|w, _, _, cx| { w.folder_page.view_menu = false; cx.notify(); }))
-=======
             .on_mouse_down_out(cx.listener(|w, ev: &MouseDownEvent, _, cx| { if crate::folder_page::in_sort_sub(ev.position) { return } w.folder_page.view_menu = false; cx.notify(); }))
             .on_mouse_move(shut)
->>>>>>> 595fe463 (fix(sidebar): a folder's own sort in one 排序 submenu, saving back what a newer build wrote)
             .child(MenuLabel::new(tr("视图", "View")))
             .child(view("tb-grid", "view-grid", tr("宫格", "Grid"), true))
             .child(view("tb-list", "view-list", tr("列表", "List"), false))
