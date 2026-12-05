@@ -788,7 +788,7 @@ mod tests {
         let rows = |cache: &mut SearchCache, q: &str| cache.rows(&entries, q, vec![false; 3]).rows.clone();
         assert_eq!(rows(&mut cache, "dsbj"), [0, 1]);
         assert_eq!(rows(&mut cache, "biji"), [0, 2]);
-        assert_eq!(rows(&mut cache, "bj 2026"), [2]);
+        assert_eq!(rows(&mut cache, "bj2026"), [2]);
         // one letter: as written only
         assert_eq!(rows(&mut cache, "d"), [1]);
     }
