@@ -725,9 +725,8 @@ impl Workspace {
         // file for what concerns the page, the folder for 移动到, 重命名 and 删除.
         let doc = self.note_or(&m.id);
         let child = !m.batch && self.takes_children(&m.id);
-        let Some((pinned, kind, markdown)) = self.entries.iter().find(|e| e.id == doc).map(|e| (e.meta.pinned, e.meta.kind, e.meta.markdown)) else { return vec![] };
+        let Some(pinned) = self.entries.iter().find(|e| e.id == doc).map(|e| e.meta.pinned) else { return vec![] };
         // 转换为 Markdown / 转换为 Quiet 文档: documents only, not a 画板, a 数据表 or a folder's 正文.
-        let convertible = !m.batch && kind.is_doc() && doc == m.id;
         let item = |id: &'static str, ic: &'static str, label: &'static str| MenuItem::new(id).icon(ic).label(crate::settings::label(label));
         let divider = MenuSeparator::new;
         if m.batch {
@@ -765,7 +764,6 @@ impl Workspace {
         let is_table = self.entries.iter().any(|e| e.id == m.id && e.meta.kind == crate::store::DocKind::Table);
         let new_window = doc.clone();
         let sub_doc = m.id.clone();
-        let conv = doc.clone();
         let sub_bounds = self.row_sub_bounds.clone();
         let menu_bounds = self.row_menu_bounds.clone();
         // The row menu leaves out the cloud entries 在新标签页打开, 分享,
@@ -832,7 +830,8 @@ impl Workspace {
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))),
             );
-        let extra = usize::from(child) + usize::from(convertible);
+        // only the optional 新建子文档 row can come before 下载 (转换 to Markdown is not offered)
+        let extra = usize::from(child);
         let menu_h = row_menu_height(ROW_ITEMS + extra, ROW_DIVIDERS);
         // From the "…" button: where `design::hang` put it (under the button, or above when there's no
         // room below). From a right-click: at the pointer.
