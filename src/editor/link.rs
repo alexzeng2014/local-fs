@@ -693,6 +693,10 @@ mod tests {
         for bad in ["", "hello", "hello world", "一个链接", "data:a@b.com", "http://"] {
             assert!(!is_link_input(bad), "{bad}");
         }
+        // A local link (复制本地链接) is one the field takes; only the pages links open.
+        assert!(is_link_input("quietmd://open?doc=abc") && is_link_input("quietmd://open?view=trash"));
+        assert!(!is_link_input("quietmd://delete?doc=abc"));
+        assert!(contains_url("粘贴 quietmd://open?doc=abc 进来"));
     }
 
     #[test]
