@@ -112,6 +112,8 @@ impl Workspace {
     /// shown here, or a toast says why not. Links only navigate (`fdl_core::app_url`).
     pub(crate) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         use fdl_core::app_url::Target;
+        // A local link saved (or handed over) with `http://` in front of it still opens.
+        let url = crate::editor::local_link(url).unwrap_or(url);
         crate::logging::write(&format!("link {url}"));
         let missing = |w: &mut Self, msg: &str, cx: &mut Context<Self>| { w.show_toast_kind(ToastKind::Error, msg, cx); cx.notify(); };
         match Target::parse(url) {

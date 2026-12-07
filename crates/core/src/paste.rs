@@ -1574,6 +1574,18 @@ pub fn md_inline(s: &str) -> RichText {
                 }
             }
         }
+        // A local link, bare in the text (`quietmd://open?…`, as 复制本地链接 makes it):
+        // pasted into a note it is a link at once, like a bare http address.
+        if c == 'q' && !prev.is_some_and(|p| p.is_alphanumeric()) && rest.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("quietmd://")) {
+            let end = rest.find(|c: char| c.is_whitespace() || "<>\"'`".contains(c) || !c.is_ascii()).unwrap_or(rest.len());
+            let url = rest[..end].trim_end_matches(|c: char| ".,;:!?)]}*_~".contains(c));
+            if crate::app_url::Target::parse(url).is_ok() {
+                flush(&mut plain, &mut out);
+                out.push(url, Marks { link: Some(url.to_string()), ..Marks::default() });
+                i += url.len();
+                continue;
+            }
+        }
         if let Some(body) = rest.strip_prefix("<u>") && let Some(end) = find_u_close(body).filter(|&e| e > 0) {
             flush(&mut plain, &mut out);
             let mut t = md_inline(&body[..end]);
@@ -1765,6 +1777,17 @@ fn cjk_link_at(s: &str) -> Option<(&str, &str, usize)> {
 
 #[cfg(test)]
 mod tests {
+    /// A local link pasted as bare text is a link at once (复制本地链接 gives one).
+    #[test]
+    fn bare_local_links_become_links() {
+        let u = "quietmd://open?top=a46616aa-22a5-4139-80a9-76b874246211&doc=1deeed9a-bf40-4a8e-ba11-3838d8cac1ef";
+        let t = super::md_inline(&format!("看这个 {u} 就好"));
+        let links: Vec<_> = t.runs.iter().filter_map(|r| r.marks.link.clone()).collect();
+        assert_eq!(links, [u.to_string()]);
+        // A quietmd link that is not one of the pages links open stays text.
+        assert!(super::md_inline("quietmd://delete?doc=abc").runs.iter().all(|r| r.marks.link.is_none()));
+    }
+
     use super::html_to_blocks;
 
     #[test]

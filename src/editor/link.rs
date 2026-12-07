@@ -78,6 +78,16 @@ pub fn is_anchor_input(s: &str) -> bool {
     s.len() > 1 && s.starts_with('#')
 }
 
+/// A local link (`quietmd://open?…` as 复制本地链接 copies it), or — from a document
+/// saved before local links were understood — the same with `http://` put in front of
+/// it (`http://quietmd://open?…`): that one still opens, and editing the link writes
+/// it clean.
+pub fn local_link(url: &str) -> Option<&str> {
+    let ok = |s: &str| fdl_core::app_url::Target::parse(s).is_ok();
+    let bare = ["http://", "https://"].iter().find_map(|p| url.get(..p.len()).filter(|x| x.eq_ignore_ascii_case(p)).and_then(|_| url.get(p.len()..)));
+    match bare { Some(rest) if rest.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|s| s.eq_ignore_ascii_case("quietmd://")) && ok(rest) => Some(rest), _ if ok(url) => Some(url), _ => None }
+}
+
 /// `gU`: the text contains something URL-like.
 pub fn contains_url(s: &str) -> bool {
     is_email(s) || CONTAINS_RE.is_match(s) || s.to_ascii_lowercase().contains(&format!("{}://", fdl_core::app_url::SCHEME))
@@ -85,6 +95,9 @@ pub fn contains_url(s: &str) -> bool {
 
 /// `zE(e, false)`: add the scheme a bare address lacks.
 pub fn normalize(s: &str) -> String {
+    // A local link is a whole URL: never `http://` in front of it (and `quietmd` stays out
+    // of the URL rules, so a bad one is refused as before, not taken as a web address).
+    if s.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|p| p.eq_ignore_ascii_case("quietmd://")) { return s.to_string(); }
     if SCHEME_RE.is_match(s) {
         s.to_string()
     } else if is_email(s) {
@@ -196,6 +209,8 @@ impl Editor {
         let text = t.text[range.clone()].to_string();
         let link = link_at(t, range.start).filter(|(r, _)| r.end >= range.end).map(|(_, l)| l).unwrap_or_default();
         self.hide_link_card(cx);
+        // What the field shows: a local link saved with `http://` in front of it, clean again.
+        let shown = local_link(&link).unwrap_or(&link).to_string();
         self.link_ui.orig = (text.clone(), link.clone());
         // 13pt inputs (the fields are made with the 14pt default).
         for f in [&self.link_text_field, &self.link_field] {
@@ -205,7 +220,7 @@ impl Editor {
             });
         }
         self.link_text_field.update(cx, |f, cx| f.set_text(&text, cx));
-        self.link_field.update(cx, |f, cx| f.set_text(&link, cx));
+        self.link_field.update(cx, |f, cx| f.set_text(&shown, cx));
         self.menu = Some(Menu::Link { block, range, only_link });
         let field = if !only_link && text.is_empty() {
             &self.link_text_field
@@ -282,7 +297,7 @@ impl Editor {
         let link = self.link_field.read(cx).text.trim().to_string();
         let file = self.keeps_file_link(&link);
         let anchor = is_anchor_input(&link);
-        if !is_link_input(&link) && !file && !anchor {
+        if !is_link_input(&link) && !file && !anchor && local_link(&link).is_none() {
             return;
         }
         // `#…`: a heading of this page, kept by its anchor — the first one
@@ -299,6 +314,8 @@ impl Editor {
             (Some(h), _) => format!("#{}", h.2),
             (None, true) => link.clone(),
             _ if file => link.clone(),
+            // a local link is already a whole URL: never `http://` before it
+            _ if let Some(local) = local_link(&link) => local.to_string(),
             _ => normalize(&link),
         };
         if text == orig_text && (link == orig_link || url == orig_link) {
@@ -606,9 +623,9 @@ impl Editor {
                 }
             } else if url.starts_with("quiet-wiki:") || crate::paste::relative_link(&url) && !url.starts_with("www.") {
                 cx.emit(super::view::EditorEvent::OpenRelative(url));
-            } else if fdl_core::app_url::Target::parse(&url).is_ok() {
+            } else if let Some(local) = local_link(&url) {
                 // a local link (复制本地链接): the page it names opens here, not in a browser
-                cx.emit(super::view::EditorEvent::OpenAppUrl(url));
+                cx.emit(super::view::EditorEvent::OpenAppUrl(local.to_string()));
             } else if !open(cx, &normalize(&url)) { self.toast_kind(ToastKind::Info, not_opened(), cx); }
         }
     }
@@ -682,7 +699,7 @@ use crate::input::TextField;
 
 #[cfg(test)]
 mod tests {
-    use super::{contains_url, is_link_input, link_at, normalize, openable};
+    use super::{contains_url, is_link_input, link_at, local_link, normalize, openable};
     use crate::model::{Marks, RichText};
 
     #[test]
@@ -697,6 +714,18 @@ mod tests {
         assert!(is_link_input("quietmd://open?doc=abc") && is_link_input("quietmd://open?view=trash"));
         assert!(!is_link_input("quietmd://delete?doc=abc"));
         assert!(contains_url("粘贴 quietmd://open?doc=abc 进来"));
+    }
+
+    #[test]
+    fn local_links_keep_their_scheme() {
+        let u = "quietmd://open?top=a46616aa-22a5-4139-80a9-76b874246211&doc=1deeed9a-bf40-4a8e-ba11-3838d8cac1ef";
+        assert_eq!(normalize(u), u, "a local link is not given http://");
+        assert_eq!(local_link(u), Some(u));
+        // A document saved before local links worked has `http://` in front of it: still opens.
+        assert_eq!(local_link(&format!("http://{u}")), Some(u));
+        assert_eq!(local_link("https://quietmd://open?view=trash"), Some("quietmd://open?view=trash"));
+        assert_eq!(local_link("http://example.com"), None);
+        assert_eq!(local_link("quietmd://delete?doc=abc"), None);
     }
 
     #[test]
