@@ -605,6 +605,9 @@ impl Editor {
                 }
             } else if url.starts_with("quiet-wiki:") || crate::paste::relative_link(&url) && !url.starts_with("www.") {
                 cx.emit(super::view::EditorEvent::OpenRelative(url));
+            } else if fdl_core::app_url::Target::parse(&url).is_ok() {
+                // a local link (复制本地链接): the page it names opens here, not in a browser
+                cx.emit(super::view::EditorEvent::OpenAppUrl(url));
             } else if !open(cx, &normalize(&url)) { self.toast_kind(ToastKind::Info, not_opened(), cx); }
         }
     }

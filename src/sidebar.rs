@@ -14,9 +14,9 @@ use gpui::{prelude::FluentBuilder, *};
 const ROW_MENU_W: f32 = crate::design::menu_w::SM;
 const ROW_ITEM: f32 = crate::design::menu::ROW_H;
 const ROW_DIVIDER: f32 = crate::design::menu::SEP_H;
-const ROW_ITEMS: usize = 9;
+const ROW_ITEMS: usize = 10;
 const ROW_DIVIDERS: usize = 2;
-const DOWNLOAD_INDEX: usize = 5;
+const DOWNLOAD_INDEX: usize = 6;
 const DIVIDERS_BEFORE_DOWNLOAD: usize = 1;
 
 const fn row_menu_height(items: usize, dividers: usize) -> f32 {
@@ -27,8 +27,8 @@ const fn row_sub_top(menu_top: f32) -> f32 {
     menu_top + DOWNLOAD_INDEX as f32 * ROW_ITEM + DIVIDERS_BEFORE_DOWNLOAD as f32 * ROW_DIVIDER
 }
 
-const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 313.);
-const _: () = assert!(row_sub_top(0.) == 168.5);
+const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 345.);
+const _: () = assert!(row_sub_top(0.) == 200.5);
 
 /// Sidebar geometry (measured from the window edge), shared by the
 /// document sidebar and 设置's: selection pills start 14pt in, every row is
@@ -786,6 +786,20 @@ impl Workspace {
                 item("rm-window", "copy", crate::settings::text("在新窗口中打开"))
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, window, cx| w.open_in_new_window(new_window.clone(), window, cx))),
+            )
+            .child(
+                // the page as a `quietmd://` link: pasted into a document, it opens that page here
+                item("rm-link", "ft-link", crate::settings::text("复制本地链接"))
+                    .on_hover(set_sub(false))
+                    .on_click(cx.listener({
+                        let (id, top) = (doc.clone(), self.entries.iter().find(|e| e.id == doc).map(|e| e.top.clone()).unwrap_or_default());
+                        move |w: &mut Workspace, _, _, cx| {
+                            w.row_menu = None;
+                            let url = fdl_core::app_url::Target::Doc { top: (!top.is_empty()).then(|| top.clone()), doc: id.clone(), block: None }.to_url();
+                            cx.write_to_clipboard(ClipboardItem::new_string(url));
+                            w.show_toast_kind(crate::ui::ToastKind::Success, crate::settings::tr("已复制本地链接", "Local link copied"), cx);
+                        }
+                    })),
             )
             .child(
                 item("rm-copy", "copy", crate::settings::text("创建副本"))

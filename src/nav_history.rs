@@ -54,10 +54,16 @@ impl NavHistory {
         Some(to)
     }
 
-    #[cfg(test)]
-    pub fn can_go(&self, dir: Dir) -> bool {
-        !match dir { Dir::Back => &self.back, Dir::Forward => &self.forward }.is_empty()
+    /// Whether 后退 / 前进 has a page to go to, among those `exists` still knows.
+    pub fn can_go(&self, dir: Dir, exists: impl Fn(&str) -> bool) -> bool {
+        let at = self.at.as_deref();
+        let list = match dir { Dir::Back => &self.back, Dir::Forward => &self.forward };
+        list.iter().rev().any(|x| exists(x) && Some(x.as_str()) != at)
     }
+
+    /// The stack itself, for tests.
+    #[cfg(test)]
+    pub fn can(&self, dir: Dir) -> bool { !match dir { Dir::Back => &self.back, Dir::Forward => &self.forward }.is_empty() }
 }
 
 /// ⌘[ / ⌘] (Ctrl+[ / Ctrl+] on Windows and Linux, where Alt+← / Alt+→ work
@@ -85,6 +91,12 @@ impl Workspace {
         let Some(id) = self.nav.target(dir, |id| entries.iter().any(|e| e.id == id && e.meta.folder.is_none())) else { return };
         self.open(&id, window, cx);
     }
+
+    /// Whether the header's 后退 / 前进 button has somewhere to go.
+    pub(crate) fn can_go(&self, dir: Dir) -> bool {
+        let entries = &self.entries;
+        self.nav.can_go(dir, |id| entries.iter().any(|e| e.id == id && e.meta.folder.is_none()))
+    }
 }
 
 #[cfg(test)]
@@ -97,18 +109,18 @@ mod tests {
     fn back_and_forward_walk_the_visits() {
         let mut h = NavHistory::default();
         for id in ["a", "b", "c"] { h.visit(id); }
-        assert!(!h.can_go(Dir::Forward));
+        assert!(!h.can(Dir::Forward));
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("b"));
         h.visit("b");
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("a"));
         h.visit("a");
-        assert!(!h.can_go(Dir::Back));
+        assert!(!h.can(Dir::Back));
         assert_eq!(h.target(Dir::Back, all), None);
         assert_eq!(h.target(Dir::Forward, all).as_deref(), Some("b"));
         h.visit("b");
         assert_eq!(h.target(Dir::Forward, all).as_deref(), Some("c"));
         h.visit("c");
-        assert!(!h.can_go(Dir::Forward));
+        assert!(!h.can(Dir::Forward));
         // Reopening what is on screen adds nothing.
         h.visit("c");
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("b"));
@@ -121,7 +133,7 @@ mod tests {
         h.target(Dir::Back, all);
         h.visit("b");
         h.visit("d");
-        assert!(!h.can_go(Dir::Forward));
+        assert!(!h.can(Dir::Forward));
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("b"));
     }
 
@@ -133,7 +145,7 @@ mod tests {
         for id in ["a", "b"] { h.visit(id); }
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("a"));
         h.visit("x");
-        assert!(!h.can_go(Dir::Forward));
+        assert!(!h.can(Dir::Forward));
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("b"));
         h.visit("b");
         assert_eq!(h.target(Dir::Back, all).as_deref(), Some("a"));
@@ -148,7 +160,7 @@ mod tests {
         assert_eq!(h.target(Dir::Back, live).as_deref(), Some("a"));
         h.visit("a");
         assert_eq!(h.target(Dir::Back, live), None);
-        assert!(!h.can_go(Dir::Back));
+        assert!(!h.can(Dir::Back));
         assert_eq!(h.target(Dir::Forward, live).as_deref(), Some("c"));
     }
 

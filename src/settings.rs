@@ -2494,6 +2494,7 @@ pub(crate) fn localize(text: &str, english: bool) -> &str {
         "新增记录" => "Add record",
         "新建数据库" => "New database",
         "新建数据表" => "New table",
+        "复制本地链接" => "Copy local link",
         "仍然覆盖保存" => "Save over it",
         "先选择要引用的数据表" => "Choose the table to reference first",
         "删除数据表" => "Delete table",

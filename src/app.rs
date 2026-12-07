@@ -1191,6 +1191,7 @@ impl Workspace {
                 this.search_sel = this.default_search_sel(cx);
             }
             EditorEvent::OpenRelative(url) => this.open_relative(url, window, cx),
+            EditorEvent::OpenAppUrl(url) => this.open_link(&url, window, cx),
             EditorEvent::OpenFile(path) => this.open_in_own_window(path, window, cx),
             EditorEvent::OpenDoc(id) => this.open(id, window, cx),
             EditorEvent::OpenDocAt(id, ordinal) => this.open_at(id, *ordinal, window, cx),
@@ -2156,6 +2157,13 @@ impl Workspace {
         }
         let record_more = self.more_btn_bounds.clone();
         let doc_open = self.doc_menu;
+        // 后退 / 前进: what this window showed before, beside the path (the two buttons sit on
+        // the left of the breadcrumbs, as a browser's do).
+        let (back_ok, fwd_ok) = (self.can_go(crate::nav_history::Dir::Back), self.can_go(crate::nav_history::Dir::Forward));
+        let nav = |id: &'static str, glyph: &'static str, tip: &'static str, key: &'static str, default: &'static str, ok: bool, dir: crate::nav_history::Dir| {
+            let b = seg(id, glyph).disabled(!ok).tip(crate::settings::text(tip), Some(crate::shortcuts::hint(key, default)));
+            if ok { b.on_click(cx.listener(move |w, _, window, cx| w.go(dir, window, cx))) } else { b }
+        };
         div()
             .id("top-bar").relative()
             .h(px(HEADER_H))
@@ -2184,6 +2192,9 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(12.))
+                    .child(div().flex_none().flex().items_center().gap(px(2.))
+                        .child(nav("nav-back", "arrow-left", "后退", "nav_history::GoBack", "⌘ + [", back_ok, crate::nav_history::Dir::Back))
+                        .child(nav("nav-forward", "arrow-right", "前进", "nav_history::GoForward", "⌘ + ]", fwd_ok, crate::nav_history::Dir::Forward)))
                     .child(
                         div()
                             .h(px(20.))

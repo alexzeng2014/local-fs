@@ -23,8 +23,18 @@ impl Workspace {
     pub(crate) fn topbar(&self, folder: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let main = self.main_w(window);
         if let Some(sel) = &self.batch { return self.batch_bar(folder, sel.len(), main, cx) }
-        let left = div().relative().min_w_0().overflow_hidden().flex().items_center().child(self.folder_crumbs(folder, main < 640., cx));
         let icon_btn = crate::ui::header_icon;
+        // 后退 / 前进 sit on the left of the path, as a browser's do.
+        let nav = |id: &'static str, glyph: &'static str, tip: &'static str, key: &'static str, default: &'static str, dir: crate::nav_history::Dir| {
+            let ok = self.can_go(dir);
+            let b = icon_btn(id, glyph).disabled(!ok).tip(crate::settings::text(tip), Some(crate::shortcuts::hint(key, default)));
+            if ok { b.on_click(cx.listener(move |w, _, window, cx| w.go(dir, window, cx))) } else { b }
+        };
+        let left = div().relative().min_w_0().overflow_hidden().flex().items_center()
+            .child(div().flex_none().flex().items_center().gap(px(2.))
+                .child(nav("page-nav-back", "arrow-left", "后退", "nav_history::GoBack", "⌘ + [", crate::nav_history::Dir::Back))
+                .child(nav("page-nav-forward", "arrow-right", "前进", "nav_history::GoForward", "⌘ + ]", crate::nav_history::Dir::Forward)))
+            .child(self.folder_crumbs(folder, main < 640., cx));
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
         let view_open = self.folder_page.view_menu;
         let search = icon_btn("tb-search", "search").has_popup()
