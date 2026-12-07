@@ -50,6 +50,7 @@ target\release\local-fs.exe
 - **拼音搜索**：搜索、侧栏、表格里的选择框和字段编辑里，输入拼音全拼或首字母都能找到中文标题（如 `hyjl` 找到「会议记录」）。
 - **每个文件夹自己的排序**：侧栏文件夹的「…」、文件夹页的「…」和「显示」菜单里都有「排序」，可以只给这个文件夹（及其子文件夹）设一种排序和方向，跟随全局或单独设置；设置会保存下来。
 - **单实例打开文件**：程序已经在运行时，再从资源管理器打开文件（或文件夹），会交给已经开着的那个窗口，不会另开一个。
+- **本地链接**：右击一个文件（文档、数据库都行）选「复制本地链接」，把它粘贴到文档的链接里，点击就在当前窗口打开该页面；标题栏面包屑前面有「后退 / 前进」按钮（⌘[ / ⌘]，Windows 上也可 Alt+← / Alt+→），按窗口内的浏览顺序来回切换。
 
 ## 构建
 
@@ -74,6 +75,7 @@ scripts\build-database.bat
 - `crates/core/src/table/*`：条件查找、双向关联的建立与移除、CSV 导入、UNC 路径。
 - `crates/core/src/spell.rs`：拼音匹配（上游 f6a5d8c8）；`src/single_instance.rs`：单实例打开文件（上游 60c083bd）。
 - `src/folder_page.rs`、`src/folder_header.rs` 等：文件夹级排序（上游 8b834e11、595fe463）。
+- `src/editor/link.rs`、`src/nav_history.rs`、`src/app.rs`、`src/sidebar.rs`：`quietmd://` 本地链接在窗口内打开，右击「复制本地链接」，面包屑前的「后退 / 前进」。
 - `assets/branding/app-icon.png`、`app-icon.ico`：新图标。
 - `build.rs`：Windows 资源里的产品名和可执行文件名改为 local-fs。
 

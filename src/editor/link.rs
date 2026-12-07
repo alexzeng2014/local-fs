@@ -70,6 +70,7 @@ fn is_email(s: &str) -> bool {
 /// `lU(e, true, true)`: the whole input is a link (enables 确认).
 pub fn is_link_input(s: &str) -> bool {
     (!is_data(s) && EMAIL_FULL.is_match(s)) || INPUT_RE.is_match(s)
+        || fdl_core::app_url::Target::parse(s).is_ok()
 }
 
 /// `#heading`: a link to a heading of this page.
@@ -79,7 +80,7 @@ pub fn is_anchor_input(s: &str) -> bool {
 
 /// `gU`: the text contains something URL-like.
 pub fn contains_url(s: &str) -> bool {
-    is_email(s) || CONTAINS_RE.is_match(s)
+    is_email(s) || CONTAINS_RE.is_match(s) || s.to_ascii_lowercase().contains(&format!("{}://", fdl_core::app_url::SCHEME))
 }
 
 /// `zE(e, false)`: add the scheme a bare address lacks.
