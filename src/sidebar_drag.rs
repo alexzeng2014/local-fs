@@ -294,6 +294,40 @@ impl Workspace {
         cx.notify();
     }
 
+    /// What a dragged row is: a document or a 数据库 the editor can be given a link to
+    /// (a folder's row only moves folders).
+    fn link_drag_row(&self, id: &str) -> Option<(String, String)> {
+        let e = self.entries.iter().find(|e| e.id == id && e.meta.folder.is_none()
+            && matches!(e.meta.kind, crate::store::DocKind::Doc | crate::store::DocKind::Table))?;
+        let name = crate::settings::display_title(&e.title);
+        let url = fdl_core::app_url::Target::Doc { top: (!e.top.is_empty()).then(|| e.top.clone()), doc: e.id.clone(), block: None }.to_url();
+        Some((name, url))
+    }
+
+    /// A row dragged over the page (not over the sidebar): the editor shows where a link
+    /// dropped there would go; off it, the indicator goes.
+    pub(crate) fn preview_link_drop(&mut self, cx: &mut Context<Self>) {
+        let Some((id, at)) = self.folder_drag.active.as_ref().filter(|d| d.started).map(|d| (d.id.clone(), d.at)) else { return self.clear_link_drop(cx) };
+        let Some(editor) = self.editor.clone() else { return };
+        let inside = self.list_scroll.bounds().contains(&at);
+        let show = !inside && self.view == crate::app::View::Doc && self.batch.is_none() && self.link_drag_row(&id).is_some();
+        editor.update(cx, |e, cx| e.preview_link_drop(show.then_some(at), cx));
+    }
+
+    pub(crate) fn clear_link_drop(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.clone() { editor.update(cx, |e, cx| e.preview_link_drop(None, cx)); }
+    }
+
+    /// A row let go over the page: its file name goes in there as a link to it. True when
+    /// it landed (the drag then settles back where it started, not moved).
+    pub(crate) fn finish_link_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((id, at)) = self.folder_drag.active.as_ref().filter(|d| d.started).map(|d| (d.id.clone(), d.at)) else { return false };
+        if self.list_scroll.bounds().contains(&at) || self.view != crate::app::View::Doc || self.batch.is_some() { return false }
+        let Some((name, url)) = self.link_drag_row(&id) else { return false };
+        let Some(editor) = self.editor.clone() else { return false };
+        editor.update(cx, |e, cx| e.insert_link_drop(&name, &url, at, window, cx))
+    }
+
     pub(crate) fn move_folder_drag(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.folder_drag.active.as_mut() else { return };
         d.at = at;
@@ -307,6 +341,7 @@ impl Workspace {
             window.focus(&self.focus, cx);
         }
         self.project_folder_drop();
+        if self.folder_drag.active.as_ref().is_some_and(|d| d.started) { self.preview_link_drop(cx); }
         cx.notify();
     }
 
@@ -396,6 +431,7 @@ impl Workspace {
 
     pub(crate) fn end_folder_drag(&mut self, cancel: bool, cx: &mut Context<Self>) {
         if self.folder_drag.pins.active.is_some() { return self.end_pin_drag(cancel, cx); }
+        self.clear_link_drop(cx);
         let rows = self.drag_rows();
         // 自动排序 decides the order among siblings: a drop that only reorders them springs back.
         let sorted = self.folder_page.order().field != crate::folder_page::PageSort::Manual;
@@ -913,7 +949,7 @@ impl Workspace {
     pub(crate) fn track_sidebar_press(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.folder_drag.active.as_ref().is_some_and(|d| !d.started) { return; }
         if ev.pressed_button == Some(MouseButton::Left) { self.move_folder_drag(ev.position, window, cx); }
-        else { self.folder_drag.active = None; }
+        else { self.folder_drag.active = None; self.clear_link_drop(cx); }
     }
 
     pub(crate) fn finish_sidebar_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -932,7 +968,11 @@ impl Workspace {
             .on_mouse_up(MouseButton::Left, cx.listener(|w, _, window, cx| {
                 let click = w.folder_drag.active.as_ref().filter(|d| !d.started).map(|d| d.id.clone());
                 if let Some(id) = click { w.folder_drag.active = None; w.sidebar_click(&id, window, cx); }
-                else { w.end_folder_drag(false, cx); }
+                else {
+                    // Let go over the page: a link to the row lands there; the drag still settles back.
+                    w.finish_link_drop(window, cx);
+                    w.end_folder_drag(false, cx);
+                }
             }));
         if d.started && let Some(e) = self.entries.iter().find(|e| e.id == d.id) {
             // Lifted: a touch wider and higher than the row, with a shadow that grows in.

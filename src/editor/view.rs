@@ -265,6 +265,8 @@ pub struct Editor {
     pub link_field: Entity<TextField>,
     pub link_text_field: Entity<TextField>,
     pub(super) link_ui: super::link::LinkUi,
+    /// Where a sidebar row dragged over the page would land (`link_drop_at`).
+    pub(crate) link_drop: Option<super::link::LinkDrop>,
     pub eq_field: Entity<TextField>,
     pub number_field: Entity<TextField>,
     pub lang_field: Entity<TextField>,
@@ -532,6 +534,7 @@ impl Editor {
             link_field,
             link_text_field,
             link_ui: Default::default(),
+            link_drop: None,
             eq_field,
             number_field,
             lang_field,

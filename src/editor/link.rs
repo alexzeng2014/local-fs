@@ -1,7 +1,7 @@
 //! Links: the URL rules, the link panel, the hover card
 //! with its 更多 menu, and opening links on click.
 
-use super::core::{EditKind, Pos, Selection, TITLE};
+use super::core::{DropPlace, EditKind, Pos, Selection, TITLE};
 use super::overlays::at;
 use super::view::{Editor, Menu};
 use crate::model::*;
@@ -86,6 +86,88 @@ pub fn local_link(url: &str) -> Option<&str> {
     let ok = |s: &str| fdl_core::app_url::Target::parse(s).is_ok();
     let bare = ["http://", "https://"].iter().find_map(|p| url.get(..p.len()).filter(|x| x.eq_ignore_ascii_case(p)).and_then(|_| url.get(p.len()..)));
     match bare { Some(rest) if rest.get(..fdl_core::app_url::SCHEME.len() + 3).is_some_and(|s| s.eq_ignore_ascii_case("quietmd://")) && ok(rest) => Some(rest), _ if ok(url) => Some(url), _ => None }
+}
+
+/// Where a sidebar row dropped on the page would go: into the text at `pos` (a caret
+/// drawn there), or between blocks at `block` / `place` (a line drawn there).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum LinkDrop {
+    Text { pos: Pos, caret: Bounds<Pixels> },
+    Slot { block: BlockId, place: DropPlace, line: Bounds<Pixels> },
+}
+
+impl Editor {
+    /// What a drop of a sidebar row at `p` would do, while one is dragged over the page.
+    /// None: the pointer is off the page, or what is open here takes no text (阅读模式,
+    /// 版本历史, a 数据库's full view).
+    pub(crate) fn link_drop_at(&self, p: Point<Pixels>) -> Option<LinkDrop> {
+        if self.read_only || self.table_file || self.table_block_open() || self.board_block_open() { return None }
+        if !self.list.viewport_bounds().contains(&p) { return None }
+        // Inside a block's text: the caret there.
+        let in_text = {
+            let cache = self.cache.borrow();
+            cache.iter().find(|(id, l)| **id != TITLE && l.bounds.contains(&p) && self.core.text_of(**id).is_some()).map(|(id, _)| *id)
+        };
+        if let Some(id) = in_text
+            && let Some((pos, _)) = super::text::hit_test(&self.cache, p, &[id])
+        {
+            let cache = self.cache.borrow();
+            let Some(l) = cache.get(&id) else { return None };
+            let at = l.position_for(pos.offset);
+            return Some(LinkDrop::Text { pos, caret: Bounds::new(at, size(px(2.), l.line_height)) });
+        }
+        // Between blocks (or over one that holds no text): the drop line, as a dragged file has.
+        self.file_drop_at(p).map(|(block, place, line)| LinkDrop::Slot { block, place, line })
+    }
+
+    /// Shows (`Some(at)`) or clears the drop target a dragged sidebar row would land on.
+    pub(crate) fn preview_link_drop(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let target = at.and_then(|p| self.link_drop_at(p));
+        if target != self.link_drop {
+            self.link_drop = target;
+            cx.notify();
+        }
+    }
+
+    /// Drops `name` at `p` as a link to `url`: into the text there, or a new paragraph
+    /// between blocks. True when it landed.
+    pub(crate) fn insert_link_drop(&mut self, name: &str, url: &str, p: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(target) = self.link_drop_at(p) else { return false };
+        self.link_drop = None;
+        self.core.clear_block_sel();
+        self.core.cell_sel = None;
+        match target {
+            LinkDrop::Text { pos, .. } => {
+                self.core.sel = Selection::caret(pos);
+                self.core.pending_marks = Some(Marks { link: Some(url.to_string()), ..Marks::default() });
+                self.core.insert_text(name);
+            }
+            LinkDrop::Slot { block, place, .. } => {
+                let mut t = RichText::plain(name);
+                t.update_marks(0..name.len(), |m| m.link = Some(url.to_string()));
+                let b = Block::new(BlockKind::Text, t);
+                let id = b.id;
+                self.core.insert_blocks_at(vec![b], block, place);
+                self.core.sel = Selection::caret(Pos::new(id, name.len()));
+            }
+        }
+        window.focus(&self.focus, cx);
+        self.changed(window, cx);
+        true
+    }
+
+    /// The drop target's line or caret, drawn over the page while a row is dragged onto it.
+    pub(super) fn link_drop_indicator(&self) -> Option<AnyElement> {
+        let o = self.content_origin.get();
+        match self.link_drop? {
+            LinkDrop::Text { caret, .. } => Some(div().absolute()
+                .left(caret.left() - o.x).top(caret.top() - o.y).w(caret.size.width).h(caret.size.height)
+                .bg(crate::theme::Theme::primary()).into_any_element()),
+            LinkDrop::Slot { line, .. } => Some(div().absolute()
+                .left(line.left() - o.x).top(line.top() - o.y).w(line.size.width).h(px(2.)).rounded(px(1.))
+                .bg(crate::theme::Theme::primary()).into_any_element()),
+        }
+    }
 }
 
 /// `gU`: the text contains something URL-like.

@@ -1735,6 +1735,7 @@ impl Editor {
         let cover_grab = self.cover_grabbed();
         let image_layer = self.image_drag_layer();
         let file_line = self.file_drop_line();
+        let link_line = self.link_drop_indicator();
         let pointer_hidden = self.pointer_hidden;
         let read_only = self.read_only;
         let takes_text = !read_only && self.vim_accepts_text();
@@ -1984,6 +1985,7 @@ impl Editor {
             )
             .child(self.page_scrollbar())
             .children(file_line)
+            .children(link_line)
             .children(catalogue)
             .children(overlays)
             .children(col_overlay)
