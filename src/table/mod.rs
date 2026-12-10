@@ -14,10 +14,13 @@
 
 pub mod style;
 
+mod calendar;
 mod cell;
+mod dashboard;
 mod editors;
 mod fields;
 mod grid;
+mod kanban;
 mod keys;
 mod menus;
 mod notes;
@@ -340,6 +343,10 @@ pub struct TableView {
     /// A second field for popups: option search, renames.
     pub(crate) aux: Entity<TextField>,
     pub(crate) scroll: Point<f32>,
+    /// 日历's month on screen, and navigation stays per view while the window is open.
+    pub(crate) cal: (i64, u32),
+    /// 看板's sideways scroll, kept while the view is open.
+    pub(crate) kanban_scroll: ScrollHandle,
     /// The grid body's bounds in the window, as last painted.
     pub(crate) body: Rc<Cell<Bounds<Pixels>>>,
     /// The scroll lanes the grid keeps clear of cells (right, bottom): `design::scroll::room_for(0)`
@@ -424,8 +431,10 @@ impl TableView {
             let base = &state.read(cx).doc.base;
             fdl_core::table::shown(base, shown).map(|(t, v)| (t.id, v.id)).unwrap_or((0, 0))
         };
+        let (cy, cm, ..) = field::date_parts(field::today());
         TableView {
             state, focus: cx.focus_handle(), table, view, full, standalone, height: shown.height,
+            cal: (cy, cm), kanban_scroll: ScrollHandle::new(),
             result: Default::default(), tops: Default::default(), order: Default::default(), row_of: Default::default(), result_key: (u64::MAX, 0, 0, 0, 0),
             sel: None, rows_sel: HashSet::new(), col_sel: vec![], editing: None, input, aux, scroll: point(0., 0.),
             body: Rc::new(Cell::new(Bounds::default())), lanes: Cell::new((0., 0.)), drag: None, popup: None, dropdown: None, rename: None,
@@ -702,6 +711,62 @@ impl TableView {
         cx.notify();
     }
 
+    /// Write `cells` unless 必填 / 唯一 forbids it (`cells_allowed` says why not).
+    pub(crate) fn apply_cells(&mut self, cells: Vec<(RecId, FieldId, Value)>, cx: &mut Context<Self>) -> bool {
+        if !self.cells_allowed(&cells, cx) { return false }
+        let tid = self.table;
+        self.edit(cx, |d| d.set_cells(tid, cells));
+        true
+    }
+
+    /// Whether these values may be written: a 必填 field is not emptied, and a 唯一 one does
+    /// not take a value another record has. The first reason goes out as a toast.
+    fn cells_allowed(&self, cells: &[(RecId, FieldId, Value)], cx: &mut Context<Self>) -> bool {
+        let reason = {
+            let st = self.state.read(cx);
+            let Some(t) = st.doc.base.table(self.table) else { return true };
+            let mut reason = None;
+            for &(rec, fid, ref value) in cells {
+                let Some(f) = t.field(fid) else { continue };
+                let old = t.record(rec).map(|r| r.get(fid));
+                if f.opts.required && value.is_empty() && old.is_some_and(|v| !v.is_empty()) {
+                    reason = Some(format!("{}「{}」{}", crate::settings::tr("必填字段：", "Required field: "), f.name, crate::settings::tr("不能清空", "can't be cleared")));
+                    break;
+                }
+            }
+            if reason.is_none() {
+                let fids: Vec<FieldId> = {
+                    let mut v: Vec<FieldId> = cells.iter().map(|c| c.1).collect();
+                    v.sort_unstable();
+                    v.dedup();
+                    v
+                };
+                let changed: HashSet<RecId> = cells.iter().map(|(rec, _, _)| *rec).collect();
+                'fields: for fid in fids {
+                    let Some(f) = t.field(fid).filter(|f| f.opts.unique) else { continue };
+                    let mut seen: HashMap<Key, RecId> = HashMap::new();
+                    for r in &t.records {
+                        // the value it will have once these cells are written
+                        let value = cells.iter().rev().find(|(rec, cf, _)| *rec == r.id && *cf == fid).map(|(_, _, v)| v).unwrap_or_else(|| r.get(fid));
+                        if let Some(k) = unique_key(f, value)
+                            && let Some(prev) = seen.insert(k, r.id)
+                            // a duplicate already on disk (from before the field was 唯一) only
+                            // stops the edit when one of the two is being written now
+                            && (changed.contains(&r.id) || changed.contains(&prev)) {
+                            reason = Some(format!("{}「{}」{}", crate::settings::tr("唯一字段：", "Unique field: "), f.name, crate::settings::tr("已经有这个值", "already has that value")));
+                            break 'fields;
+                        }
+                    }
+                }
+            }
+            reason
+        };
+        match reason {
+            Some(m) => { cx.emit(TableEvent::Toast(m.into())); false }
+            None => true,
+        }
+    }
+
     pub(crate) fn undo(&mut self, cx: &mut Context<Self>) { let before = notes::pointed(self, cx); self.edit(cx, |d| d.undo()); notes::after_history(self, before, cx); }
     pub(crate) fn redo(&mut self, cx: &mut Context<Self>) { let before = notes::pointed(self, cx); self.edit(cx, |d| d.redo()); notes::after_history(self, before, cx); }
 
@@ -711,12 +776,8 @@ impl TableView {
         notes::save(self, cx);
         if let Some(cell) = self.editing.take() {
             let text = self.input.read(cx).text.clone();
-            let tid = self.table;
-            self.edit(cx, |d| {
-                let Some(f) = d.base.table(tid).and_then(|t| t.field(cell.1)) else { return };
-                let v = field::parse(f, &text);
-                d.set_cells(tid, vec![(cell.0, cell.1, v)]);
-            });
+            let v = { let st = self.state.read(cx); st.doc.base.table(self.table).and_then(|t| t.field(cell.1)).map(|f| field::parse(f, &text)) };
+            if let Some(v) = v { self.apply_cells(vec![(cell.0, cell.1, v)], cx); }
         }
         self.finish_rename(true, cx);
     }
@@ -847,6 +908,8 @@ impl Render for TableView {
         let root = div().id("table-view").key_context("Table").track_focus(&self.focus).relative().w_full().when(self.full, |d| d.h_full()).flex().flex_col()
             .bg(Theme::bg_body()).font_family(crate::theme::DOC_UI_FONT).text_size(px(text_sm())).text_color(Theme::text())
             .on_key_down(cx.listener(keys::key_down))
+            // files dragged in from the Finder go into an 附件 cell of the row under the pointer
+            .on_drop(cx.listener(|v, paths: &ExternalPaths, window, cx| editors::drop_files(v, paths, window, cx)))
             // a selected cell takes typed text (keys.rs, EntityInputHandler)
             .when(self.sel.is_some() && self.editing.is_none() && self.focus.is_focused(window), |d| {
                 let (focus, entity) = (self.focus.clone(), cx.entity());
@@ -870,12 +933,17 @@ impl Render for TableView {
         // In a page the block is as tall as its rows (up to a cap): no scroll beyond what overflows the cap.
         // A row added (and revealed) while the block was still the old height left the rows scrolled up,
         // a blank under them, once the block grew.
-        if !self.full {
+        if !self.full && v.kind == ViewKind::Grid {
             let rows = self.tops.last().copied().unwrap_or(0.) + add_row_h();
             self.scroll.y = self.scroll.y.min((rows - rows.min(INLINE_MAX_ROWS_H)).max(0.));
         }
-        // one view, a 表格 (a file's old 看板 or other kinds show as one too)
-        let main = grid::render(self, base, t, v, window, cx);
+        // the view's own drawing: the grid, or a 看板 / 日历 / 仪表盘
+        let main = match v.kind {
+            ViewKind::Kanban => kanban::render(self, base, t, v, window, cx),
+            ViewKind::Calendar => calendar::render(self, base, t, v, window, cx),
+            ViewKind::Dashboard => dashboard::render(self, base, t, v, window, cx),
+            _ => grid::render(self, base, t, v, window, cx),
+        };
         let side = self.expanded.and_then(|r| t.record(r)).map(|r| record::render(self, base, t, v, r, window, cx));
         let body = div().flex_1().min_h_0().flex()
             .child(div().relative().flex_1().min_w_0().h_full().flex().flex_col().children(menus::conflict_bar(self, cx)).child(main).children(menus::find_bar(self, cx)).children(menus::selection_bar(self, t, cx)))
@@ -898,8 +966,13 @@ impl Render for TableView {
                 .child(div().absolute().inset_0().rounded(px(RADIUS)).overflow_hidden().flex().flex_col().child(menus::bar(self, base, t, v, cx)).child(body).child(menus::table_tabs(self, base, t, cx)))
                 .child(crate::ui::squircle_outline(RADIUS, 0.5, crate::theme::Theme::line_sheet())))
         } else {
-            let rows = self.tops.last().copied().unwrap_or(0.) + add_row_h();
-            let h = INLINE_HEAD_H + header_h() + rows.min(INLINE_MAX_ROWS_H) + 2. + self.lanes.get().1;
+            let h = if v.kind == ViewKind::Grid {
+                let rows = self.tops.last().copied().unwrap_or(0.) + add_row_h();
+                INLINE_HEAD_H + header_h() + rows.min(INLINE_MAX_ROWS_H) + 2. + self.lanes.get().1
+            } else {
+                // a 看板 / 日历 / 仪表盘 in a page gets a panel of its own
+                INLINE_HEAD_H + 480.
+            };
             self.height = h;
             root.group("tb-block").h(px(h))
                 .child(menus::inline_header(self, t, v, cx))

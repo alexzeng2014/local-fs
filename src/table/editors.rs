@@ -95,18 +95,17 @@ pub(crate) fn ensure_option(v: &mut TableView, fid: FieldId, name: &str, cx: &mu
 
 /// A click on an option: 单选 takes it and closes (again: clears it); 多选 / 人员 toggle it and stay open.
 pub(crate) fn pick_option(v: &mut TableView, rec: RecId, fid: FieldId, opt: OptId, window: &mut Window, cx: &mut Context<TableView>) {
-    let tid = v.table;
-    let single = v.edit(cx, |d| {
-        let Some(t) = d.base.table(tid) else { return true };
-        let (Some(f), Some(r)) = (t.field(fid), t.record(rec)) else { return true };
+    let (ids, single) = {
+        let st = v.state.read(cx);
+        let Some(t) = st.doc.base.table(v.table) else { return };
+        let (Some(f), Some(r)) = (t.field(fid), t.record(rec)) else { return };
         let mut ids = match r.get(fid) { Value::Select(ids) => ids.clone(), _ => vec![] };
         let single = f.ty == FieldType::SingleSelect;
         if single { ids = if ids == [opt] { vec![] } else { vec![opt] }; }
         else if let Some(i) = ids.iter().position(|i| *i == opt) { ids.remove(i); } else { ids.push(opt); }
-        d.set_cells(tid, vec![(rec, fid, Value::Select(ids))]);
-        single
-    });
-    if single { v.close_popup(window, cx); }
+        (ids, single)
+    };
+    if v.apply_cells(vec![(rec, fid, Value::Select(ids))], cx) && single { v.close_popup(window, cx); }
 }
 
 fn close_on_out<E: InteractiveElement>(d: E, cx: &Context<TableView>) -> E {
@@ -195,9 +194,7 @@ pub(crate) fn date_popup(_v: &TableView, t: &Table, rec: RecId, fid: FieldId, ye
             cx.notify();
         }));
     let set = move |v: &mut TableView, value: Value, window: &mut Window, cx: &mut Context<TableView>| {
-        let tid = v.table;
-        v.edit(cx, |d| d.set_cells(tid, vec![(rec, fid, value)]));
-        v.close_popup(window, cx);
+        if v.apply_cells(vec![(rec, fid, value)], cx) { v.close_popup(window, cx); }
     };
     let first = crate::time::weekday(year, month, 1) as i64;
     let days = crate::time::days_in_month(year, month) as i64;
@@ -253,14 +250,14 @@ pub(crate) fn links_popup(v: &TableView, base: &Base, t: &Table, rec: RecId, fid
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().when(title.is_empty(), |d| d.text_color(Theme::text_placeholder()))
                 .child(ui_text(if title.is_empty() { crate::settings::label("未命名记录") } else { title })))
             .on_click(cx.listener(move |v, _, window, cx| {
-                let tid = v.table;
-                v.edit(cx, |d| {
-                    let Some(r) = d.base.table(tid).and_then(|t| t.record(rec)) else { return };
+                let l = {
+                    let st = v.state.read(cx);
+                    let Some(r) = st.doc.base.table(v.table).and_then(|t| t.record(rec)) else { return };
                     let mut l = match r.get(fid) { Value::Links(l) => l.clone(), _ => vec![] };
                     if let Some(i) = l.iter().position(|x| *x == oid) { l.remove(i); } else if single { l = vec![oid]; } else { l.push(oid); }
-                    d.set_cells(tid, vec![(rec, fid, Value::Links(l))]);
-                });
-                if single { v.close_popup(window, cx); }
+                    l
+                };
+                if v.apply_cells(vec![(rec, fid, Value::Links(l))], cx) && single { v.close_popup(window, cx); }
             })));
     }
     if shown == 0 { list = list.child(div().px(px(12.)).py(px(10.)).text_color(Theme::text_placeholder()).child(crate::settings::label("没有记录"))); }
@@ -294,13 +291,15 @@ pub(crate) fn files_popup(_v: &TableView, t: &Table, rec: RecId, fid: FieldId, c
                 .hover(|s| s.bg(Theme::fill_hover_strong())).child(icon("x", 13., Theme::icon()))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |v, _, _, cx| {
                     cx.stop_propagation();
-                    let tid = v.table;
-                    v.edit(cx, |d| {
-                        let Some(r) = d.base.table(tid).and_then(|t| t.record(rec)) else { return };
-                        let mut fs = match r.get(fid) { Value::Files(f) => f.clone(), _ => vec![] };
+                    let fs = {
+                        let st = v.state.read(cx);
+                        let r = st.doc.base.table(v.table).and_then(|t| t.record(rec));
+                        let Some(r) = r else { return };
+                        let mut fs: Vec<Attachment> = match r.get(fid) { Value::Files(f) => f.clone(), _ => vec![] };
                         if i < fs.len() { fs.remove(i); }
-                        d.set_cells(tid, vec![(rec, fid, Value::Files(fs))]);
-                    });
+                        fs
+                    };
+                    v.apply_cells(vec![(rec, fid, Value::Files(fs))], cx);
                 })))
             .on_click(cx.listener(move |_, _, _, cx| {
                 // Only a file of this library: the table file says where, and may say anything.
@@ -321,6 +320,59 @@ pub(crate) fn files_popup(_v: &TableView, t: &Table, rec: RecId, fid: FieldId, c
 }
 
 /// Pick files and copy them into the library's assets, then append them to the cell.
+/// Copy a file into the library's assets (`files/<uuid>/<name>`), as an 附件 cell holds it.
+fn store_attachment(p: &std::path::Path) -> Option<Attachment> {
+    use fdl_core::vfs::PathExt as _;
+    let root = crate::store::Store::active_dir();
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string())?;
+    let dir = crate::store::Store::assets_dir().join("files").join(uuid::Uuid::new_v4().to_string());
+    if fdl_core::vfs::create_dir_all(&dir).is_err() || fdl_core::vfs::copy(p, dir.join(&name)).is_err() { return None; }
+    let rel = dir.join(&name).strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| dir.join(&name).to_string_lossy().to_string());
+    Some(Attachment { path: rel, name })
+}
+
+/// Files dropped on the grid: into an 附件 cell of the row under the pointer — the cell's own
+/// field when it is one, else the view's first 附件 field, made if the table has none.
+pub(crate) fn drop_files(v: &mut TableView, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<TableView>) {
+    let at = window.mouse_position();
+    let target = {
+        let st = v.state.read(cx);
+        let Some(t) = st.doc.base.table(v.table) else { return };
+        let Some(view) = t.view(v.view) else { return };
+        if !v.body.get().contains(&at) { return }
+        let cols = v.cols(t, view);
+        let cell = v.hit_cell(at, t, &cols);
+        let row = cell.map(|c| c.0).or_else(|| t.records.first().map(|r| r.id));
+        let fid = cell.map(|c| c.1).filter(|id| t.field(*id).is_some_and(|f| f.ty == FieldType::Attachment))
+            .or_else(|| t.visible_fields(view).iter().find(|f| f.ty == FieldType::Attachment).map(|f| f.id))
+            .or_else(|| t.fields.iter().find(|f| f.ty == FieldType::Attachment).map(|f| f.id));
+        (row, fid)
+    };
+    let (row, fid) = target;
+    let Some(row) = row else { return };
+    let fid = match fid {
+        Some(fid) => fid,
+        None => {
+            let tid = v.table;
+            let Some(fid) = v.edit(cx, |d| d.add_field(tid, None, &crate::settings::label("附件"), FieldType::Attachment, field::default_opts(FieldType::Attachment))) else { return };
+            fid
+        }
+    };
+    let added = paths.paths().iter().filter_map(|p| store_attachment(p)).collect::<Vec<_>>();
+    if added.is_empty() { return }
+    let old = {
+        let st = v.state.read(cx);
+        st.doc.base.table(v.table).and_then(|t| t.record(row)).map(|r| match r.get(fid) { Value::Files(f) => f.clone(), _ => vec![] }).unwrap_or_default()
+    };
+    let mut files = old;
+    files.extend(added);
+    if v.apply_cells(vec![(row, fid, Value::Files(files))], cx) {
+        v.expanded = Some(row);
+        window.focus(&v.focus, cx);
+        cx.notify();
+    }
+}
+
 fn add_files(_v: &mut TableView, rec: RecId, fid: FieldId, window: &mut Window, cx: &mut Context<TableView>) {
     let picked = crate::devtools::take_pick();
     let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(crate::settings::text("添加").into()), extensions: None }));
@@ -328,23 +380,16 @@ fn add_files(_v: &mut TableView, rec: RecId, fid: FieldId, window: &mut Window, 
         let paths = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
         let Some(paths) = paths else { return };
         let _ = this.update(cx, |v, cx| {
-            let root = crate::store::Store::active_dir();
-            let mut added = vec![];
-            for p in paths {
-                let Some(name) = p.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
-                let dir = crate::store::Store::assets_dir().join("files").join(uuid::Uuid::new_v4().to_string());
-                if fdl_core::vfs::create_dir_all(&dir).is_err() || fdl_core::vfs::copy(&p, dir.join(&name)).is_err() { continue; }
-                let rel = dir.join(&name).strip_prefix(&root).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| dir.join(&name).to_string_lossy().to_string());
-                added.push(Attachment { path: rel, name });
-            }
+            let added = paths.into_iter().filter_map(|p| store_attachment(&p)).collect::<Vec<_>>();
             if added.is_empty() { return; }
-            let tid = v.table;
-            v.edit(cx, |d| {
-                let Some(r) = d.base.table(tid).and_then(|t| t.record(rec)) else { return };
-                let mut fs = match r.get(fid) { Value::Files(f) => f.clone(), _ => vec![] };
+            let fs = {
+                let st = v.state.read(cx);
+                let Some(r) = st.doc.base.table(v.table).and_then(|t| t.record(rec)) else { return };
+                let mut fs: Vec<Attachment> = match r.get(fid) { Value::Files(f) => f.clone(), _ => vec![] };
                 fs.extend(added);
-                d.set_cells(tid, vec![(rec, fid, Value::Files(fs))]);
-            });
+                fs
+            };
+            v.apply_cells(vec![(rec, fid, Value::Files(fs))], cx);
         });
     }).detach();
 }

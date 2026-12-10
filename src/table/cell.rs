@@ -64,9 +64,8 @@ pub(crate) fn content(v: &TableView, base: &Base, _t: &Table, f: &Field, r: &Rec
                         cx.stop_propagation();
                         v.commit_edit(true, window, cx);
                         v.sel = Some(Sel { anchor: cell, head: cell });
-                        let tid = v.table;
                         // the same star again clears it
-                        v.edit(cx, |d| d.set_cells(tid, vec![(cell.0, cell.1, if s as f64 == n { Value::Empty } else { Value::Number(s as f64) })]));
+                        v.apply_cells(vec![(cell.0, cell.1, if s as f64 == n { Value::Empty } else { Value::Number(s as f64) })], cx);
                     }))
             })).into_any_element()
         }

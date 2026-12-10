@@ -82,11 +82,13 @@ fn commit(v: &mut TableView, save: bool, window: &mut Window, cx: &mut Context<T
     let Some((rec, fid)) = v.record.editing.take() else { return };
     let Some(input) = v.record.input.clone() else { return };
     if save {
-        let (text, tid) = (input.read(cx).text.clone(), v.table);
-        v.edit(cx, |d| {
-            let Some((new, old)) = d.base.table(tid).and_then(|t| Some((t.field(fid)?, t.record(rec)?))).map(|(f, r)| (field::parse(f, &text).normal(), r.get(fid).clone().normal())) else { return };
-            if new != old { d.set_cells(tid, vec![(rec, fid, new)]); }
-        });
+        let text = input.read(cx).text.clone();
+        let changed = {
+            let st = v.state.read(cx);
+            let t = st.doc.base.table(v.table);
+            t.and_then(|t| Some((t.field(fid)?, t.record(rec)?))).map(|(f, r)| (field::parse(f, &text).normal(), r.get(fid).clone().normal())).filter(|(new, old)| new != old).map(|(new, _)| new)
+        };
+        if let Some(new) = changed { v.apply_cells(vec![(rec, fid, new)], cx); }
     }
     if input.read(cx).is_focused(window) { window.focus(&v.focus, cx); }
     cx.notify();
@@ -188,9 +190,8 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, r: &Rec
                     .child(icon("star", 16., if (s as f64) <= n { star() } else { crate::design::color::border() }))
                     .on_click(cx.listener(move |v, _, window, cx| {
                         commit(v, true, window, cx);
-                        let tid = v.table;
                         // the same star again clears it
-                        v.edit(cx, |d| d.set_cells(tid, vec![(rid, fid, if s as f64 == n { Value::Empty } else { Value::Number(s as f64) })]));
+                        v.apply_cells(vec![(rid, fid, if s as f64 == n { Value::Empty } else { Value::Number(s as f64) })], cx);
                     })))).into_any_element())
             }
             FieldType::Note if !val.is_empty() => Some(notes::row_value(v, cell, val)),

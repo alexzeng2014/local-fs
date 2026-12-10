@@ -251,9 +251,13 @@ pub struct FieldOpts {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub default: String,
     /// 唯一键: records are told apart by this field's value (`Table::find_unique`).
-    /// Only marked: nothing stops two records sharing a value. `FieldType::keyable` fields only.
+    /// `Table::find_unique` uses it; the app also refuses a second record with the same one.
+    /// `FieldType::keyable` fields only.
     #[serde(skip_serializing_if = "is_default")]
     pub unique: bool,
+    /// 必填: the app refuses to empty this field on a record that has a value.
+    #[serde(skip_serializing_if = "is_default")]
+    pub required: bool,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool { *v == T::default() }
@@ -359,15 +363,15 @@ impl RowHeight {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 /// A file's old 画册 view reads back as 表格 (an unknown kind is the default).
-pub enum ViewKind { #[default] Grid, Kanban, Calendar, Gantt, Form }
+pub enum ViewKind { #[default] Grid, Kanban, Calendar, Gantt, Form, Dashboard }
 
 impl ViewKind {
-    pub const ALL: &'static [ViewKind] = &[ViewKind::Grid, ViewKind::Kanban, ViewKind::Calendar, ViewKind::Gantt, ViewKind::Form];
+    pub const ALL: &'static [ViewKind] = &[ViewKind::Grid, ViewKind::Kanban, ViewKind::Calendar, ViewKind::Gantt, ViewKind::Form, ViewKind::Dashboard];
     pub fn label(self) -> &'static str {
-        match self { ViewKind::Grid => "表格视图", ViewKind::Kanban => "看板视图", ViewKind::Calendar => "日历视图", ViewKind::Gantt => "甘特视图", ViewKind::Form => "表单视图" }
+        match self { ViewKind::Grid => "表格视图", ViewKind::Kanban => "看板视图", ViewKind::Calendar => "日历视图", ViewKind::Gantt => "甘特视图", ViewKind::Form => "表单视图", ViewKind::Dashboard => "仪表盘" }
     }
     pub fn short(self) -> &'static str {
-        match self { ViewKind::Grid => "表格", ViewKind::Kanban => "看板", ViewKind::Calendar => "日历", ViewKind::Gantt => "甘特图", ViewKind::Form => "表单" }
+        match self { ViewKind::Grid => "表格", ViewKind::Kanban => "看板", ViewKind::Calendar => "日历", ViewKind::Gantt => "甘特图", ViewKind::Form => "表单", ViewKind::Dashboard => "仪表盘" }
     }
 }
 
@@ -492,6 +496,12 @@ pub struct ViewOpts {
     pub end: Option<FieldId>,
     /// Group headers folded shut, by their key (`query::Group::key`).
     pub folded: HashSet<String>,
+    /// 仪表盘's 数值字段: summed by its number cards and bar chart (None: 记录数 only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<FieldId>,
+    /// 仪表盘's 分组字段: the bar chart's categories (None: a 单选 field, else all records together).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimension: Option<FieldId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]

@@ -28,6 +28,8 @@ pub(crate) struct FieldForm {
     /// `prefix` and a typed `default` live in their inputs.
     opts: FieldOpts,
     name: Input,
+    /// 字段说明 (`Field::desc`), the line under the name in its settings.
+    desc: Input,
     formula: Input,
     prefix: Input,
     default: Input,
@@ -82,13 +84,14 @@ impl FieldForm {
     fn new(orig: Option<Field>, primary: bool, at: Option<usize>, notes_ok: bool, window: &mut Window, cx: &mut Context<TableView>) -> Self {
         let (title, ty, opts) = match &orig { Some(f) => (f.name.clone(), f.ty, f.opts.clone()), None => (String::new(), FieldType::Text, field::default_opts(FieldType::Text)) };
         let name = input("请输入字段标题", &title, window, cx);
+        let desc = input("说明这个字段怎么填（可选）", orig.as_ref().map(|f| f.desc.as_str()).unwrap_or(""), window, cx);
         let formula = input("请输入公式", &opts.formula, window, cx);
         formula.0.update(cx, |t, _| { t.multiline = true; t.wrap = true; t.mono = true; });
         let prefix = input("编号前缀，例如 NO.", &opts.prefix, window, cx);
         let default = input("请输入默认值", if typed_default(ty) { &opts.default } else { "" }, window, cx);
         if orig.is_some() { name.0.update(cx, |t, cx| t.select_all_text(cx)); }
         window.focus(&name.0.focus_handle(cx), cx);
-        let mut f = FieldForm { orig, at, beside: None, primary, ty, opts, name, formula, prefix, default, rows: vec![], types_open: false, palette: None, hint: None, bounds: Default::default(), notes_ok };
+        let mut f = FieldForm { orig, at, beside: None, primary, ty, opts, name, desc, formula, prefix, default, rows: vec![], types_open: false, palette: None, hint: None, bounds: Default::default(), notes_ok };
         f.set_rows(window, cx);
         f
     }
@@ -146,7 +149,7 @@ impl FieldForm {
     }
 
     /// The draft as a field's name and settings (new options still have id 0).
-    fn draft(&self, t: &Table, cx: &App) -> (String, FieldOpts) {
+    fn draft(&self, t: &Table, cx: &App) -> (String, FieldOpts, String) {
         let text = |i: &Input| i.0.read(cx).text.trim().to_string();
         let (ty, mut opts) = (self.ty, self.opts.clone());
         for (o, r) in opts.options.iter_mut().zip(&self.rows) { o.name = text(r); }
@@ -161,7 +164,8 @@ impl FieldForm {
             // `change_field` is followed by `set_link_mirror` here
         }
         let name = text(&self.name);
-        (if name.is_empty() { label(ty.label()) } else { name }, opts)
+        let desc = text(&self.desc);
+        (if name.is_empty() { label(ty.label()) } else { name }, opts, desc)
     }
 }
 
@@ -179,12 +183,12 @@ fn add_option(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView
 /// 确定: write the draft (one undo step; a place in the view's order is a second).
 fn confirm(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView>) {
     let (tid, vid) = (v.table, v.view);
-    let (orig, at, beside, ty, name, mut opts) = {
+    let (orig, at, beside, ty, name, mut opts, desc) = {
         let st = v.state.read(cx);
         let (Some(t), Some((_, Popup::FieldForm(f)))) = (st.doc.base.table(tid), v.popup.as_ref()) else { return };
         if f.problem(&st.doc.base, t, cx).is_some() { return; }
-        let (name, opts) = f.draft(t, cx);
-        (f.orig.clone(), f.at, f.beside, f.ty, name, opts)
+        let (name, opts, desc) = f.draft(t, cx);
+        (f.orig.clone(), f.at, f.beside, f.ty, name, opts, desc)
     };
     // left blank, a new field is called by its type in the interface language
     let name = if name.trim().is_empty() && orig.is_none() { crate::settings::text(ty.label()).to_string() } else { name };
@@ -196,7 +200,7 @@ fn confirm(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView>) 
             let link = ty == FieldType::Link;
             let want = link && opts.back.is_some() && opts.link_table != Some(tid);
             if link { opts.back = old.opts.back.filter(|_| old.ty == FieldType::Link && old.opts.link_table == opts.link_table); }
-            let (fid, desc) = (old.id, old.desc);
+            let fid = old.id;
             v.edit(cx, |d| {
                 for o in &mut opts.options { if o.id == 0 { o.id = d.base.new_id(); } }
                 d.change_field(tid, Field { id: fid, name, ty, opts, desc })
@@ -208,6 +212,14 @@ fn confirm(v: &mut TableView, window: &mut Window, cx: &mut Context<TableView>) 
                 for o in &mut opts.options { if o.id == 0 { o.id = d.base.new_id(); } }
                 d.add_field(tid, at, &name, ty, opts)
             });
+            if let Some(id) = id.filter(|_| !desc.is_empty()) {
+                v.edit(cx, |d| {
+                    if let Some(mut f) = d.base.table(tid).and_then(|t| t.field(id)).cloned() {
+                        f.desc = desc.clone();
+                        d.change_field(tid, f);
+                    }
+                });
+            }
             if let (Some(id), Some((by, after))) = (id, beside) {
                 let order = {
                     let st = v.state.read(cx);
@@ -413,7 +425,14 @@ fn settings(f: &FieldForm, base: &Base, t: &Table, problem: &Option<String>, cx:
     use FieldType::*;
     let o = &f.opts;
     let default = || block("默认值", text_input(&f.default));
-    match f.ty {
+    let mut common = vec![block("字段说明", text_input(&f.desc))];
+    if !f.ty.computed() {
+        common.push(switch_row("tb-ff-required", "必填（清空已有值时拦下）", o.required, true, cx, |f, on| f.opts.required = on));
+    }
+    if f.ty.keyable() {
+        common.push(switch_row("tb-ff-unique", "唯一（不允许重复值）", o.unique, true, cx, |f, on| f.opts.unique = on));
+    }
+    let mut rows = match f.ty {
         Text | Phone | Email | Url | Location | Barcode => vec![default()],
         Attachment | Checkbox | Note => vec![],
         SingleSelect | MultiSelect | Person => vec![options(f, cx)],
@@ -478,7 +497,9 @@ fn settings(f: &FieldForm, base: &Base, t: &Table, problem: &Option<String>, cx:
             }
             lookup_conditions(f, base, t, cx)
         }
-    }
+    };
+    rows.extend(common);
+    rows
 }
 
 /// 查找引用 as 飞书 draws it: the table and field to read (需要引用的字段), at least one

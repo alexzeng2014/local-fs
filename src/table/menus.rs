@@ -46,7 +46,7 @@ pub(crate) fn bar(v: &TableView, base: &Base, t: &Table, view: &View, cx: &Conte
     let mut views = div().flex_none().flex().items_center().gap(px(2.)).overflow_hidden();
     for vw in &t.views { views = views.child(view_tab(v, view, vw, cx)); }
     views = views.child(icon_button("tb-view-add", "plus", false).tip_above(crate::settings::text("新建视图"), None)
-        .on_click(cx.listener(|v, _, window, cx| { let tid = v.table; if let Some(id) = v.edit(cx, |d| d.add_view(tid, ViewKind::Grid, "")) { v.show_view(id, window, cx); } })));
+        .on_mouse_down(MouseButton::Left, cx.listener(|v, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); open_new_view_menu(v, ev.position, cx) })));
     let left = div().flex_none().flex().items_center().gap(px(4.)).min_w_0()
         .child(views)
         .child(divider())
@@ -69,7 +69,7 @@ pub(crate) fn bar(v: &TableView, base: &Base, t: &Table, view: &View, cx: &Conte
 fn view_tab(v: &TableView, view: &View, vw: &View, cx: &Context<TableView>) -> AnyElement {
     let (vid, on) = (vw.id, vw.id == view.id);
     let renaming = matches!(v.rename, Some(Rename::View(x)) if x == vid);
-    let glyph = if vw.kind == ViewKind::Grid { "view-grid" } else { "view-list" };
+    let glyph = match vw.kind { ViewKind::Grid => "view-grid", ViewKind::Calendar => "ft-date", ViewKind::Dashboard => "sigma", _ => "view-list" };
     div().id(("tb-view", vid)).flex_none().h(px(28.)).pl(px(10.)).pr(px(if on && !renaming { 4. } else { 10. })).flex().items_center().gap(px(6.)).rounded(px(6.)).cursor_pointer()
         .when(on, |d| d.bg(Theme::fill_hover()))
         .when(!on, |d| d.hover(|s| s.bg(Theme::fill_hover())))
@@ -100,16 +100,110 @@ fn view_tab(v: &TableView, view: &View, vw: &View, cx: &Context<TableView>) -> A
         .into_any_element()
 }
 
+/// The kinds a new view can be: 表格, 看板, 日历 and 仪表盘.
+const NEW_VIEWS: [ViewKind; 4] = [ViewKind::Grid, ViewKind::Kanban, ViewKind::Calendar, ViewKind::Dashboard];
+
+fn new_view_label(kind: ViewKind) -> SharedString {
+    let s = match kind { ViewKind::Grid => label("表格视图"), ViewKind::Kanban => label("看板视图"), ViewKind::Calendar => label("日历视图"), ViewKind::Dashboard => label("仪表盘"), _ => label("视图") };
+    SharedString::from(s)
+}
+
+fn new_view_glyph(kind: ViewKind) -> &'static str {
+    match kind { ViewKind::Grid => "view-grid", ViewKind::Calendar => "ft-date", ViewKind::Dashboard => "sigma", _ => "view-list" }
+}
+
+/// The kind's first fields, so a new view has something to show at once.
+fn default_view_opts(t: &Table, kind: ViewKind, opts: &mut ViewOpts) {
+    let stack = t.fields.iter().find(|f| matches!(f.ty, FieldType::SingleSelect | FieldType::MultiSelect | FieldType::Person)).map(|f| f.id);
+    let date = t.fields.iter().find(|f| f.ty.is_date() && !f.ty.computed()).or_else(|| t.fields.iter().find(|f| f.ty.is_date())).map(|f| f.id);
+    let nums = |ty: FieldType| matches!(ty, FieldType::Number | FieldType::Currency | FieldType::Progress | FieldType::Rating | FieldType::AutoNumber | FieldType::Formula);
+    match kind {
+        ViewKind::Kanban => opts.stack = stack,
+        ViewKind::Calendar => opts.date = date,
+        ViewKind::Dashboard => {
+            opts.measure = t.fields.iter().find(|f| nums(f.ty)).map(|f| f.id);
+            opts.dimension = stack.or_else(|| t.fields.iter().find(|f| f.ty.is_date()).map(|f| f.id));
+        }
+        _ => {}
+    }
+}
+
+/// 新建视图: the four kinds, made with a field of their own to show.
+fn open_new_view_menu(v: &mut TableView, at: Point<Pixels>, cx: &mut Context<TableView>) {
+    let items = NEW_VIEWS.iter().map(|k| DropItem::new(new_view_label(*k)).glyph(new_view_glyph(*k))).collect();
+    let tid = v.table;
+    v.open_dropdown(Bounds::new(at, size(px(1.), px(1.))), 190., items, move |v, i, window, cx| {
+        let kind = NEW_VIEWS[i];
+        let Some(id) = v.edit(cx, |d| d.add_view(tid, kind, "")) else { return };
+        let defaults = { let st = v.state.read(cx); st.doc.base.table(tid).map(|t| { let mut o = ViewOpts::default(); default_view_opts(t, kind, &mut o); o }).unwrap_or_default() };
+        v.show_view(id, window, cx);
+        // the fields it draws from, written after the view is the shown one so the save keeps them
+        v.edit(cx, |d| d.edit_view(tid, id, |vw| {
+            if kind == ViewKind::Kanban { vw.opts.stack = defaults.stack.or(vw.opts.stack); }
+            if kind == ViewKind::Calendar { vw.opts.date = defaults.date.or(vw.opts.date); }
+            if kind == ViewKind::Dashboard { vw.opts.measure = defaults.measure; vw.opts.dimension = defaults.dimension; }
+        }));
+        cx.notify();
+    }, cx);
+}
+
 /// A view tab's menu.
 fn view_menu(v: &TableView, t: &Table, vid: ViewId, cx: &Context<TableView>) -> AnyElement {
     if t.view(vid).is_none() { return div().into_any_element() }
     let tid = t.id;
     let only = t.views.len() <= 1;
-    shell("tb-view-menu", crate::design::menu_w::SM, v.popup_room(), cx)
-        .child(menu_item("tb-vm-rename", "pen-line", label("重命名视图"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.begin_rename(Rename::View(vid), window, cx); })))
-        .child(menu_item("tb-vm-new", "plus", label("新建视图"), false).on_click(cx.listener(move |v, _, window, cx| {
+    let kind = t.view(vid).map(|x| x.kind).unwrap_or(ViewKind::Grid);
+    let mut menu = shell("tb-view-menu", crate::design::menu_w::SM, v.popup_room(), cx)
+        .child(menu_item("tb-vm-rename", "pen-line", label("重命名视图"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.begin_rename(Rename::View(vid), window, cx); })));
+    // a 看板 / 日历 / 仪表盘 picks the fields it draws from here
+    let cur = t.view(vid).map(|x| x.opts.clone()).unwrap_or_default();
+    let field_row = |index: usize, name: &str, on: bool, f: FieldId, what: u8, vid: ViewId| {
+        crate::design::MenuItem::new(SharedString::from(format!("tb-vm-field-{what}-{index}"))).label(name.to_string()).checked(on)
+            .on_click(cx.listener(move |v, _, _, cx| {
+                v.popup = None;
+                v.edit(cx, |d| d.edit_view(tid, vid, |vw| match what {
+                    0 => vw.opts.stack = Some(f),
+                    1 => vw.opts.date = Some(f),
+                    2 => vw.opts.measure = Some(f),
+                    3 => vw.opts.dimension = Some(f),
+                    4 => vw.opts.measure = None,
+                    _ => vw.opts.dimension = None,
+                }));
+                cx.notify();
+            }))
+    };
+    match kind {
+        ViewKind::Kanban => {
+            menu = menu.child(crate::design::MenuLabel::new(label("分组字段")));
+            for (i, f) in t.fields.iter().filter(|f| matches!(f.ty, FieldType::SingleSelect | FieldType::MultiSelect | FieldType::Person)).take(12).enumerate() {
+                menu = menu.child(field_row(i, &f.name, cur.stack == Some(f.id), f.id, 0, vid));
+            }
+        }
+        ViewKind::Calendar => {
+            menu = menu.child(crate::design::MenuLabel::new(label("日期字段")));
+            for (i, f) in t.fields.iter().filter(|f| f.ty.is_date()).take(12).enumerate() {
+                menu = menu.child(field_row(i, &f.name, cur.date == Some(f.id), f.id, 1, vid));
+            }
+        }
+        ViewKind::Dashboard => {
+            menu = menu.child(crate::design::MenuLabel::new(label("数值字段")));
+            menu = menu.child(field_row(0, &label("只用记录数"), cur.measure.is_none(), 0, 4, vid));
+            for (i, f) in t.fields.iter().filter(|f| matches!(f.ty, FieldType::Number | FieldType::Currency | FieldType::Progress | FieldType::Rating | FieldType::AutoNumber | FieldType::Formula)).take(12).enumerate() {
+                menu = menu.child(field_row(i + 1, &f.name, cur.measure == Some(f.id), f.id, 2, vid));
+            }
+            menu = menu.child(crate::design::MenuLabel::new(label("分组字段")));
+            menu = menu.child(field_row(0, &label("不分组"), cur.dimension.is_none(), 0, 5, vid));
+            for (i, f) in t.fields.iter().take(12).enumerate() {
+                menu = menu.child(field_row(i + 1, &f.name, cur.dimension == Some(f.id), f.id, 3, vid));
+            }
+        }
+        _ => {}
+    }
+    menu = menu
+        .child(menu_item("tb-vm-new", "plus", label("新建视图"), false).on_click(cx.listener(move |v, _, _, cx| {
+            let at = v.popup.as_ref().map(|(p, _)| *p).unwrap_or_default();
             v.popup = None;
-            if let Some(id) = v.edit(cx, |d| d.add_view(tid, ViewKind::Grid, "")) { v.show_view(id, window, cx); }
+            open_new_view_menu(v, at, cx);
         })))
         .child(menu_item("tb-vm-dup", "copy", label("复制视图"), false).on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.duplicate_view(vid, window, cx); })))
         .child(menu_rule())
@@ -118,8 +212,8 @@ fn view_menu(v: &TableView, t: &Table, vid: ViewId, cx: &Context<TableView>) -> 
             let mut del = menu_item("tb-vm-del", "bin", label("删除视图"), true).disabled(only);
             if only { del = del.description(label("至少要有一个视图")); }
             del.on_click(cx.listener(move |v, _, window, cx| { v.popup = None; v.delete_view(vid, window, cx); }))
-        })
-        .into_any_element()
+        });
+    menu.into_any_element()
 }
 
 /// The file's tables as tabs at the bottom (飞书's 数据表 bar): every table of the file, the one

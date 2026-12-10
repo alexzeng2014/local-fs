@@ -6,7 +6,7 @@
 
 use super::style::*;
 use super::*;
-use crate::ui::ui_text;
+use crate::ui::{TipExt, ui_text};
 
 /// How far the sort's arrow (`arrow-right`) turns: down for descending, up for ascending.
 pub(crate) fn sort_turn(desc: bool) -> f32 { if desc { std::f32::consts::FRAC_PI_2 } else { -std::f32::consts::FRAC_PI_2 } }
@@ -153,7 +153,7 @@ impl TableView {
     }
 
     /// The cell under a window position, clamped to the nearest record row and column (dragging past the edges).
-    fn hit_cell(&self, pos: Point<Pixels>, t: &Table, cols: &Cols) -> Option<CellId> {
+    pub(crate) fn hit_cell(&self, pos: Point<Pixels>, t: &Table, cols: &Cols) -> Option<CellId> {
         let b = self.body.get();
         let (lx, ly) = (f32::from(pos.x - b.origin.x), f32::from(pos.y - b.origin.y));
         let y = (ly + self.scroll.y).max(0.);
@@ -188,7 +188,7 @@ impl TableView {
             FieldType::Attachment => if let Some(p) = under { self.open_popup(p, Popup::Files { rec: cell.0, field: cell.1 }, cx); },
             // the note opens beside the table (made first for an empty cell); typing over the cell doesn't
             FieldType::Note => if typed.is_none() { notes::open_cell(self, cell, under.unwrap_or_default(), window, cx); },
-            FieldType::Rating => if let Some(n) = typed.and_then(|s| s.parse::<f64>().ok()) { let tid = self.table; self.edit(cx, |d| d.set_cells(tid, vec![(cell.0, cell.1, Value::Number(n))])); },
+            FieldType::Rating => if let Some(n) = typed.and_then(|s| s.parse::<f64>().ok()) { self.apply_cells(vec![(cell.0, cell.1, Value::Number(n))], cx); },
             _ => {
                 // text wraps in the cell, which grows down while it is edited (`edit_overlay`), ⇧⏎ breaking
                 // the line; a number stays on its line, right-aligned
@@ -206,12 +206,8 @@ impl TableView {
         let Some(cell) = self.editing.take() else { return };
         if save {
             let text = self.input.read(cx).text.clone();
-            let tid = self.table;
-            self.edit(cx, |d| {
-                let Some(f) = d.base.table(tid).and_then(|t| t.field(cell.1)) else { return };
-                let v = field::parse(f, &text);
-                d.set_cells(tid, vec![(cell.0, cell.1, v)]);
-            });
+            let v = { let st = self.state.read(cx); st.doc.base.table(self.table).and_then(|t| t.field(cell.1)).map(|f| field::parse(f, &text)) };
+            if let Some(v) = v { self.apply_cells(vec![(cell.0, cell.1, v)], cx); }
         }
         if self.input.read(cx).is_focused(window) { window.focus(&self.focus, cx); }
         cx.notify();
@@ -227,16 +223,26 @@ impl TableView {
 
     /// Empty every selected cell (Delete).
     pub(crate) fn clear_cells(&mut self, cx: &mut Context<Self>) {
-        let cells: Vec<(RecId, FieldId, Value)> = {
+        let (cells, blocked): (Vec<(RecId, FieldId, Value)>, Option<String>) = {
             let st = self.state.read(cx);
             let Some(t) = st.doc.base.table(self.table) else { return };
             let Some(v) = t.view(self.view) else { return };
             let cols = self.cols(t, v);
-            if !self.col_sel.is_empty() { t.records.iter().flat_map(|r| self.col_sel.iter().map(move |f| (r.id, *f, Value::Empty))).collect() }
-            else { self.sel_cells(t, &cols).into_iter().flatten().map(|(r, f)| (r, f, Value::Empty)).collect() }
+            let all: Vec<(RecId, FieldId)> = if !self.col_sel.is_empty() { t.records.iter().flat_map(|r| self.col_sel.iter().map(move |f| (r.id, *f))).collect() }
+                else { self.sel_cells(t, &cols).into_iter().flatten().collect() };
+            let (mut cells, mut blocked) = (vec![], None);
+            for (rec, fid) in all {
+                // 必填: a value it has stays (the clearing skips that cell)
+                let required = t.field(fid).is_some_and(|f| f.opts.required) && t.record(rec).is_some_and(|r| !r.get(fid).is_empty());
+                if required { blocked.get_or_insert(t.field(fid).map(|f| f.name.clone()).unwrap_or_default()); continue; }
+                cells.push((rec, fid, Value::Empty));
+            }
+            (cells, blocked)
         };
-        let tid = self.table;
-        self.edit(cx, |d| d.set_cells(tid, cells));
+        if let Some(name) = blocked {
+            cx.emit(TableEvent::Toast(format!("{}「{}」{}", crate::settings::tr("必填字段：", "Required field: "), name, crate::settings::tr("不能清空", "can't be cleared")).into()));
+        }
+        if !cells.is_empty() { self.apply_cells(cells, cx); }
     }
 
     /// Add a record at the end (or under `group`), with what the view's filter and the group imply.
@@ -453,6 +459,7 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window:
         let renaming = matches!(v.rename, Some(Rename::Field(r)) if r == fid);
         div().id(("tb-hdr", fid)).group("tb-hdr").relative().flex_none().w(px(w)).h_full().flex().items_center().gap(px(4.)).px(px(cell_pad_x()))
             .border_r_1().border_color(line())
+            .when(!f.desc.is_empty(), |d| d.tip(&f.desc, None))
             .when(on, |d| d.bg(sel_header()))
             // as Supabase's head: the name, then its type in muted words (a button: the field's settings,
             // its type, options, format); renaming, the name edited in place as a cell is, the head framed
@@ -462,6 +469,8 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window:
                 // the name first: narrow, the type goes (wrapped onto a second line, cut off) before the name is cut short
                 div().flex_1().min_w_0().h(px(20.)).overflow_hidden().flex().flex_wrap().content_start().items_center().gap_x(px(6.))
                     .child(div().flex_none().max_w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().font_weight(FontWeight::MEDIUM).text_color(header_text()).child(ui_text(f.name.clone())))
+                    // 必填: a star after the name, as 飞书 marks it
+                    .when(f.opts.required, |d| d.child(div().flex_none().text_color(Theme::primary()).child("*")))
                     .child(div().id(("tb-hdr-type", fid)).relative().flex_none().px(px(4.)).mx(px(-4.)).rounded(px(crate::design::geo().tool_r)).cursor_pointer()
                         .text_size(px(text_xs())).text_color(Theme::text_placeholder()).hover(|s| s.bg(Theme::fill_hover_strong()).text_color(Theme::text_caption()))
                         .whitespace_nowrap().child(crate::settings::label(f.ty.label())).child(v.anchor(format!("tb-hdr-type-{fid}")))
