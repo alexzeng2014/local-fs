@@ -2513,6 +2513,7 @@ pub(crate) fn localize(text: &str, english: bool) -> &str {
         "柱状图" => "Bar chart",
         "没有可统计的记录" => "Nothing to count",
         "当前筛选" => "Current filter",
+        "按当前筛选" => "Under the current filter",
         "当前视图的数值之和" => "Sum of the current view",
         "当前视图里有值的记录" => "Records with a value in the current view",
         "说明这个字段怎么填（可选）" => "What goes in this field (optional)",
