@@ -325,7 +325,7 @@ impl Workspace {
         if self.list_scroll.bounds().contains(&at) || self.view != crate::app::View::Doc || self.batch.is_some() { return false }
         let Some((name, url)) = self.link_drag_row(&id) else { return false };
         let Some(editor) = self.editor.clone() else { return false };
-        editor.update(cx, |e, cx| e.insert_link_drop(&name, &url, at, window, cx))
+        editor.update(cx, |e, cx| e.insert_sidebar_link(&name, &url, at, window, cx))
     }
 
     pub(crate) fn move_folder_drag(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {

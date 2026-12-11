@@ -77,6 +77,8 @@ mod sidebar;
 mod local_files;
 mod loading;
 mod local_folders;
+#[cfg(not(target_family = "wasm"))]
+mod local_update;
 #[cfg(any(windows, target_os = "linux", test))]
 mod single_instance;
 mod sidebar_drag;
@@ -272,6 +274,12 @@ fn main() {
     // `--self-test`: runs the built-in release checks in launches of its own.
     if let Some(code) = selftest::command() { std::process::exit(code) }
     logging::init();
+    // The copy a downloaded update starts (`--local-fs-replace`): swap itself in and restart.
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(target) = local_update::replace_arg() { local_update::replace_self(&target); }
+    // A newer build fetched by an earlier launch starts this one over, then this process leaves.
+    #[cfg(not(target_family = "wasm"))]
+    if local_update::apply_pending() { return }
     // the design system's 组件库 panel alone: no library, no main window (src/gallery)
     if gallery::wanted() { return gallery::run(); }
     let scripted = devtools::scripted();
@@ -325,6 +333,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         set_app_icon();
         init_app(cx);
+        #[cfg(not(target_family = "wasm"))]
+        local_update::init(cx);
         let quick_enabled = !scripted;
         start(existed, scripted, move || opening.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), incoming, cx);
         cx.on_window_closed(move |cx, _| {

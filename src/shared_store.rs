@@ -269,6 +269,18 @@ impl SharedStore {
         for r in self.0.borrow_mut().tops.folders.iter_mut() { if let Some(s) = r.store.as_mut() { f(s); } }
     }
 
+    /// A document or folder's shown name, by the id a `quietmd://` link names: what a table
+    /// cell shows for such a link, so moving or renaming the page changes the cell with it.
+    pub fn doc_title(&self, id: &str) -> Option<String> {
+        let mut found = None;
+        self.each(|s| {
+            if found.is_none() {
+                found = s.list().into_iter().find(|e| e.id == id).map(|e| crate::settings::display_title(&e.title));
+            }
+        });
+        found
+    }
+
     pub fn take_warnings(&self) -> Vec<String> { self.0.borrow_mut().tops.take_warnings() }
     pub fn list(&mut self) -> Vec<Entry> {
         let all = {

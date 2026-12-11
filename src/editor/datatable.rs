@@ -12,6 +12,28 @@ use crate::table::{BaseState, TableEvent, TableRef, TableView};
 use gpui::*;
 use std::collections::HashMap;
 
+impl Editor {
+    /// A sidebar row dropped at `at`: into a table drawn there (a standalone file, or a block
+    /// in the page), else into the page's text. True when it landed (or the table took it).
+    pub(crate) fn insert_sidebar_link(&mut self, name: &str, url: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let views: Vec<Entity<TableView>> = self.datatables.views.values().map(|v| v.0.clone()).collect();
+        for view in views {
+            if view.read(cx).body.get().contains(&at) {
+                return view.update(cx, |v, cx| v.drop_quiet_link(url, at, cx));
+            }
+        }
+        // a table file's toolbar or blank margin: nothing to link, and never the page behind it
+        if self.table_file || self.datatables.open.is_some() { return true }
+        self.insert_link_drop(name, url, at, window, cx)
+    }
+
+    /// Whether a table's grid is drawn at `at`: a dragged link shows the table's own target there,
+    /// not the page text's.
+    pub(crate) fn table_under(&self, at: &Point<Pixels>, cx: &App) -> bool {
+        self.datatables.views.values().any(|(v, _)| v.read(cx).body.get().contains(at))
+    }
+}
+
 #[derive(Default)]
 pub struct DataTablesUi {
     /// A view per 数据库 block of the page.
@@ -112,6 +134,7 @@ impl Editor {
                 TableEvent::LibraryChanged => cx.emit(EditorEvent::LibraryChanged),
                 TableEvent::NoteSaved(n) => cx.emit(EditorEvent::NoteSaved(n.clone())),
                 TableEvent::Toast(msg) => e.toast_kind(crate::ui::ToastKind::Info, &msg, cx),
+                TableEvent::OpenAppUrl(url) => cx.emit(EditorEvent::OpenAppUrl(url.clone())),
             });
             self.datatables.views.insert(id, (view, sub));
         }

@@ -122,7 +122,7 @@ impl Editor {
 
     /// Shows (`Some(at)`) or clears the drop target a dragged sidebar row would land on.
     pub(crate) fn preview_link_drop(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        let target = at.and_then(|p| self.link_drop_at(p));
+        let target = at.filter(|p| !self.table_under(p, cx)).and_then(|p| self.link_drop_at(p));
         if target != self.link_drop {
             self.link_drop = target;
             cx.notify();

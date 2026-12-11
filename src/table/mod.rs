@@ -223,6 +223,8 @@ pub enum TableEvent {
     NoteSaved(Box<NoteSaved>),
     /// A short note for the page around it to show (a link that does not open).
     Toast(SharedString),
+    /// A local link (`quietmd://…`) in a cell: that document, table or folder, in this window.
+    OpenAppUrl(String),
 }
 
 /// A note as its save left it, for the rows that list it.
@@ -347,6 +349,8 @@ pub struct TableView {
     pub(crate) cal: (i64, u32),
     /// 看板's sideways scroll, kept while the view is open.
     pub(crate) kanban_scroll: ScrollHandle,
+    /// A `quietmd://` cell's shown name, by its address (the library's title, looked up once).
+    pub(crate) quiet_names: std::cell::RefCell<HashMap<String, String>>,
     /// The grid body's bounds in the window, as last painted.
     pub(crate) body: Rc<Cell<Bounds<Pixels>>>,
     /// The scroll lanes the grid keeps clear of cells (right, bottom): `design::scroll::room_for(0)`
@@ -434,7 +438,7 @@ impl TableView {
         let (cy, cm, ..) = field::date_parts(field::today());
         TableView {
             state, focus: cx.focus_handle(), table, view, full, standalone, height: shown.height,
-            cal: (cy, cm), kanban_scroll: ScrollHandle::new(),
+            cal: (cy, cm), kanban_scroll: ScrollHandle::new(), quiet_names: Default::default(),
             result: Default::default(), tops: Default::default(), order: Default::default(), row_of: Default::default(), result_key: (u64::MAX, 0, 0, 0, 0),
             sel: None, rows_sel: HashSet::new(), col_sel: vec![], editing: None, input, aux, scroll: point(0., 0.),
             body: Rc::new(Cell::new(Bounds::default())), lanes: Cell::new((0., 0.)), drag: None, popup: None, dropdown: None, rename: None,

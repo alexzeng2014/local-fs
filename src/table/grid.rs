@@ -165,6 +165,42 @@ impl TableView {
         Some((t.records[i].id, cols.ids[col]))
     }
 
+    /// A document or 数据库 id dropped from the sidebar, at `at`: into an 链接 / 文本 cell of the
+    /// row under the pointer — a `quietmd://` address the cell shows by the page's name.
+    pub(crate) fn drop_quiet_link(&mut self, url: &str, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let (row, fid) = {
+            let st = self.state.read(cx);
+            let Some(t) = st.doc.base.table(self.table) else { return false };
+            let Some(view) = t.view(self.view) else { return false };
+            if view.kind != ViewKind::Grid || !self.body.get().contains(&at) { return false }
+            let cols = self.cols(t, view);
+            let cell = self.hit_cell(at, t, &cols);
+            let row = cell.map(|c| c.0).or_else(|| t.records.first().map(|r| r.id));
+            let primary = t.primary().map(|f| f.id);
+            let takes = |f: &Field| matches!(f.ty, FieldType::Url) || (f.ty == FieldType::Text && Some(f.id) != primary);
+            let fid = cell.map(|c| c.1).and_then(|id| t.field(id)).filter(|f| takes(f)).map(|f| f.id)
+                .or_else(|| t.visible_fields(view).iter().find(|f| f.ty == FieldType::Url).map(|f| f.id))
+                .or_else(|| t.visible_fields(view).iter().find(|f| takes(f)).map(|f| f.id));
+            (row, fid)
+        };
+        let fid = match fid {
+            Some(fid) => fid,
+            None => {
+                let tid = self.table;
+                let Some(fid) = self.edit(cx, |d| d.add_field(tid, None, &crate::settings::label("链接"), FieldType::Url, field::default_opts(FieldType::Url))) else { return false };
+                fid
+            }
+        };
+        let value = Value::Text(url.to_string());
+        match row {
+            Some(row) => self.apply_cells(vec![(row, fid, value)], cx),
+            None => {
+                let tid = self.table;
+                self.edit(cx, |d| d.add_records(tid, None, 1, &[(fid, value)])).first().is_some()
+            }
+        }
+    }
+
     // ---- editing ----
 
     /// Start editing a cell: text-like fields in place (`typed` replaces what
@@ -712,10 +748,27 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window:
                     let multi = sel.is_some_and(|(r0, r1, c0, c1)| r0 != r1 || c0 != c1);
                     let editing = v.editing == Some(id);
                     let found = hits.contains(&id);
-                    // a link's cell: ⌘-click opens it (in the browser 设置 picks), as a link in a page does
-                    let link = match r.get(f.id) { Value::Text(s) if matches!(f.ty, FieldType::Url | FieldType::Email) && !s.trim().is_empty() => Some(href(f.ty, s.trim())), _ => None };
+                    // a local link in a cell (a 文档 / 数据库 dragged in, or quietmd:// typed): shown by
+                    // the page's name, one click opens it here; other links ⌘-click to the browser
+                    let quiet = match r.get(f.id) {
+                        Value::Text(s) if matches!(f.ty, FieldType::Url | FieldType::Text) => {
+                            let u = s.trim();
+                            fdl_core::app_url::Target::parse(u).is_ok().then(|| u.to_string())
+                        }
+                        _ => None,
+                    };
+                    let quiet_link = quiet.is_some();
+                    let link = match r.get(f.id) {
+                        _ if quiet.is_some() => quiet.clone(),
+                        Value::Text(s) if matches!(f.ty, FieldType::Url | FieldType::Email) && !s.trim().is_empty() => Some(href(f.ty, s.trim())),
+                        _ => None,
+                    };
                     // text is edited in the cell grown to fit it (`edit_overlay`), the cell left blank under it
-                    let content: AnyElement = if editing && f.ty.textual() { div().into_any_element() } else if editing { div().w_full().child(v.input.clone()).into_any_element() } else { cell::content(v, base, t, f, r, row_h, cx) };
+                    let content: AnyElement = if editing && f.ty.textual() { div().into_any_element() } else if editing { div().w_full().child(v.input.clone()).into_any_element() }
+                        else if let Some(url) = quiet.as_deref().filter(|_| !editing) {
+                            let name = v.quiet_name(url, cx);
+                            div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_color(crate::design::color::primary()).underline().child(ui_text(name)).into_any_element()
+                        } else { cell::content(v, base, t, f, r, row_h, cx) };
                     div().id(("tb-cell", (rid as usize) << 12 | (f.id as usize & 0xfff))).relative().flex_none().w(px(cols.w[ci])).h_full().flex().items_start().px(px(cell_pad_x())).overflow_hidden()
                         .border_b_1().border_r_1().border_color(line())
                         .when(v.col_sel.contains(&f.id), |d| d.bg(sel_bg()))
@@ -726,9 +779,19 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window:
                         .child(div().w_full().h(px(row_h.min(one_line_h()) - 1.)).flex().items_center().when(row_h > one_line_h(), |d| d.h_full().items_start().py(px(10.)))
                             // a taller row shows whole lines only, the rest cut at a line's end (not halfway through the next)
                             .child(div().w_full().when(row_h > one_line_h(), |d| d.max_h(px(((row_h - 20.) / 20.).floor() * 20.)).overflow_hidden()).child(content)))
-                        .when(link.is_some(), |d| { use crate::ui::TipExt; d.tip("打开链接", Some(crate::shortcuts::keys(crate::settings::text("⌘ + 点击")))) })
+                        .when(link.is_some(), |d| { use crate::ui::TipExt; if quiet_link { d.tip("打开链接", None) } else { d.tip("打开链接", Some(crate::shortcuts::keys(crate::settings::text("⌘ + 点击")))) } })
                         .on_mouse_down(MouseButton::Left, cx.listener(move |v, ev: &MouseDownEvent, window, cx| {
-                            if crate::shortcuts::secondary(&ev.modifiers) && let Some(url) = &link { if !crate::editor::open_link(cx, url) { cx.emit(super::TableEvent::Toast(crate::editor::link_not_opened().into())); } return; }
+                            // a local link: one plain click, as a page's link does
+                            if ev.click_count == 1 && !ev.modifiers.shift && !crate::shortcuts::secondary(&ev.modifiers)
+                                && let Some(url) = &quiet {
+                                cx.emit(super::TableEvent::OpenAppUrl(url.clone()));
+                                return;
+                            }
+                            if crate::shortcuts::secondary(&ev.modifiers) && let Some(url) = &link {
+                                if quiet.is_some() { cx.emit(super::TableEvent::OpenAppUrl(url.clone())); }
+                                else if !crate::editor::open_link(cx, url) { cx.emit(super::TableEvent::Toast(crate::editor::link_not_opened().into())); }
+                                return;
+                            }
                             if v.editing == Some(id) { return; }
                             v.commit_edit(true, window, cx);
                             window.focus(&v.focus, cx);
@@ -995,6 +1058,27 @@ fn col_grips(v: &TableView, cols: &Cols, fields: &[&Field], cx: &Context<TableVi
             .into_any_element());
     }
     out
+}
+
+impl TableView {
+    /// The name a `quietmd://` cell shows (cached: a grid redraws its cells every frame).
+    pub(crate) fn quiet_name(&self, url: &str, cx: &App) -> String {
+        if let Some(name) = self.quiet_names.borrow().get(url) { return name.clone(); }
+        let name = quiet_name(url, cx);
+        if let Some(name) = &name { self.quiet_names.borrow_mut().insert(url.to_string(), name.clone()); }
+        name.unwrap_or_else(|| url.to_string())
+    }
+}
+
+/// The name a `quietmd://` cell shows: the library's title for the page it names.
+fn quiet_name(url: &str, cx: &App) -> Option<String> {
+    let id = match fdl_core::app_url::Target::parse(url).ok()? {
+        fdl_core::app_url::Target::Doc { doc, .. } => doc,
+        fdl_core::app_url::Target::Folder { folder: Some(folder), .. } => folder,
+        _ => return None,
+    };
+    let store = cx.try_global::<crate::shared_store::SharedStore>()?.clone();
+    store.doc_title(&id)
 }
 
 /// A link cell's address as a browser takes it: a mail address as `mailto:`, a bare host over https.
