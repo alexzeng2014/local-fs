@@ -16,7 +16,7 @@ use std::time::Duration;
 const REPO: &str = "alexzeng2014/local-fs";
 const ASSET: &str = "local-fs-win-x64.exe";
 /// The release this build came from: the number after the last `.` in the tag.
-pub const RELEASE: u64 = 16;
+pub const RELEASE: u64 = 17;
 const CHECK_EVERY: Duration = Duration::from_secs(12 * 3600);
 
 #[derive(Clone, Debug, Default, PartialEq)]
