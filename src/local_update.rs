@@ -41,7 +41,9 @@ fn updates_dir() -> Option<PathBuf> { Some(dirs::data_local_dir()?.join("local-f
 fn disabled() -> bool { std::env::var_os("LOCAL_FS_NO_UPDATE").is_some() }
 
 /// The release number in a tag like `v0.2.1-local-fs.16` (0 when it has none).
-fn release_of(tag: &str) -> u64 { tag.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0) }
+fn release_of(tag: &str) -> u64 {
+    tag.rsplit('.').next().unwrap_or("").trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0)
+}
 
 /// The `SHA256：<hex>` line the release notes carry.
 fn notes_sha(body: &str) -> Option<String> {
