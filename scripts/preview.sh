@@ -23,11 +23,11 @@ as_installed=
 if [ -z "${QUIET_MD_HOME:-}" ] && { [ "$preview_library" = "$installed" ] || { [ -n "$located" ] && [ "$preview_library" = "$HOME/Documents/Quiet.md" ]; }; }; then as_installed=1; fi
 if [ -n "$as_installed" ]; then unset QUIET_MD_HOME; echo "preview.sh: the installed app's library ($installed), found as installed"; else export QUIET_MD_HOME="$preview_library"; fi
 app="$PWD/dist-preview/Quiet.md Preview.app"
-bin="$app/Contents/MacOS/quiet_md"
+bin="$app/Contents/MacOS/local-fs"
 pkill -f "^$bin" || true
 # The bundle's earlier name, from before it said Preview.
 old="$PWD/dist-preview/quiet.md.app"
-pkill -f "^$old/Contents/MacOS/quiet_md" || true
+pkill -f "^$old/Contents/MacOS/local-fs" || true
 sleep 1
 rm -rf "$old"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -41,10 +41,10 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/app-icon.icns"
 rm -rf "$icon_tmp"
-cp target/release/quiet_md "$bin.bin"
+cp target/release/local-fs "$bin.bin"
 # Finder launches must use the same library as this script.
-if [ -n "$as_installed" ]; then printf '#!/bin/zsh\nunset QUIET_MD_HOME\nexec "${0:A:h}/quiet_md.bin" "$@"\n' > "$bin"
-else printf '#!/bin/zsh\nexport QUIET_MD_HOME=%q\nexec "${0:A:h}/quiet_md.bin" "$@"\n' "$preview_library" > "$bin"; fi
+if [ -n "$as_installed" ]; then printf '#!/bin/zsh\nunset LOCAL_FS_HOME\nexec "${0:A:h}/local-fs.bin" "$@"\n' > "$bin"
+else printf '#!/bin/zsh\nexport LOCAL_FS_HOME=%q\nexec "${0:A:h}/local-fs.bin" "$@"\n' "$preview_library" > "$bin"; fi
 chmod +x "$bin"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -53,7 +53,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>Quiet.md Preview</string>
   <key>CFBundleDisplayName</key><string>Quiet.md Preview</string>
   <key>CFBundleIdentifier</key><string>local.quietmd.preview</string>
-  <key>CFBundleExecutable</key><string>quiet_md</string>
+  <key>CFBundleExecutable</key><string>local-fs</string>
   <key>CFBundleIconFile</key><string>app-icon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)</string>

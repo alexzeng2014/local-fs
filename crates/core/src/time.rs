@@ -106,27 +106,29 @@ pub fn local_offset() -> i64 {
     use std::sync::OnceLock;
     static OFF: OnceLock<i64> = OnceLock::new();
     *OFF.get_or_init(|| {
-        // The browser knows the zone; there is no `date` to run.
         #[cfg(target_family = "wasm")]
-        return -(js_sys::Date::new_0().get_timezone_offset() as i64) * 60;
-        // `date +%z` prints e.g. +0800.
-        let mut date = std::process::Command::new("date");
-        // On Windows only a `date.exe` on PATH (Git's) answers: without a console window.
-        #[cfg(target_os = "windows")]
-        { use std::os::windows::process::CommandExt; date.creation_flags(0x0800_0000); }
-        date.arg("+%z")
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok())
-            .and_then(|s| {
-                let s = s.trim();
-                let sign = if s.starts_with('-') { -1 } else { 1 };
-                let digits = s.trim_start_matches(['+', '-']);
-                let h: i64 = digits.get(0..2)?.parse().ok()?;
-                let m: i64 = digits.get(2..4)?.parse().ok()?;
-                Some(sign * (h * 3600 + m * 60))
-            })
-            .unwrap_or(8 * 3600)
+        { -(js_sys::Date::new_0().get_timezone_offset() as i64) * 60 }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            // `date +%z` prints e.g. +0800.
+            let mut date = std::process::Command::new("date");
+            // On Windows only a `date.exe` on PATH (Git's) answers: without a console window.
+            #[cfg(target_os = "windows")]
+            { use std::os::windows::process::CommandExt; date.creation_flags(0x0800_0000); }
+            date.arg("+%z")
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| {
+                    let s = s.trim();
+                    let sign = if s.starts_with('-') { -1 } else { 1 };
+                    let digits = s.trim_start_matches(['+', '-']);
+                    let h: i64 = digits.get(0..2)?.parse().ok()?;
+                    let m: i64 = digits.get(2..4)?.parse().ok()?;
+                    Some(sign * (h * 3600 + m * 60))
+                })
+                .unwrap_or(8 * 3600)
+        }
     })
 }
 

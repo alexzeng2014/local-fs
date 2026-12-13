@@ -60,7 +60,7 @@ jobs:
         env:
           CFLAGS_x86_64_pc_windows_gnu: -D_WIN32_WINNT=0x0A00
         run: |
-          if [ "${{ matrix.target }}" = wasm32-unknown-unknown ]; then cargo clippy --locked --target wasm32-unknown-unknown --bin quiet_md; exit; fi
+          if [ "${{ matrix.target }}" = wasm32-unknown-unknown ]; then cargo clippy --locked --target wasm32-unknown-unknown --bin local-fs; exit; fi
           cargo clippy --workspace --locked --all-targets --target ${{ matrix.target }} -- -D warnings
           cargo clippy --workspace --locked --all-targets --target ${{ matrix.target }} --features devtools -- -D warnings
 
@@ -128,13 +128,13 @@ jobs:
       - name: Test Intel update validation under Rosetta
         run: |
           sudo softwareupdate --install-rosetta --agree-to-license
-          cargo test --release --locked --no-fail-fast --target x86_64-apple-darwin --bin quiet_md update::tests
+          cargo test --release --locked --no-fail-fast --target x86_64-apple-darwin --bin local-fs update::tests
 
       - name: Release self-test of both packages
         run: |
           status=0
           for arch in arm64 x86_64; do
-            scripts/self-test-macos.sh dist-release.*/quiet-md-*-macos-$arch-unsigned.zip "self-test/macos-$arch" || status=1
+            scripts/self-test-macos.sh dist-release.*/local-fs-*-macos-$arch-unsigned.zip "self-test/macos-$arch" || status=1
           done
           exit $status
 
@@ -154,8 +154,8 @@ jobs:
         with:
           name: macos-validation-packages
           path: |
-            dist-release.*/quiet-md-*-macos-*-unsigned.zip
-            dist-release.*/quiet-md-*-macos-*-unsigned.zip.sha256
+            dist-release.*/local-fs-*-macos-*-unsigned.zip
+            dist-release.*/local-fs-*-macos-*-unsigned.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -195,7 +195,7 @@ jobs:
       - name: Release self-test of the installer
         shell: pwsh
         run: |
-          $setup = Get-ChildItem dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe | Select-Object -First 1
+          $setup = Get-ChildItem dist/windows/unsigned/local-fs-*-windows-x64-setup.exe | Select-Object -First 1
           & scripts/self-test-windows.ps1 -Installer $setup.FullName -Output self-test/windows-x64
           if ($LASTEXITCODE -ne 0) { throw 'Release self-test failed' }
 
@@ -215,8 +215,8 @@ jobs:
         with:
           name: windows-x64-package
           path: |
-            dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe
-            dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe.sha256
+            dist/windows/unsigned/local-fs-*-windows-x64-setup.exe
+            dist/windows/unsigned/local-fs-*-windows-x64-setup.exe.sha256
           if-no-files-found: error
           retention-days: 14
 

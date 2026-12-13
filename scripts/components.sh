@@ -4,7 +4,7 @@
 set -e
 cd "${0:A:h}/.."
 cargo build --release ${DEVTOOLS:+--features devtools}
-bin="$PWD/target/release/quiet_md"
+bin="$PWD/target/release/local-fs"
 pkill -f "^$bin --components" || true
 (nohup "$bin" --components >/tmp/quiet-md-components.log 2>&1 &)
 echo "组件库面板已打开：$bin --components"

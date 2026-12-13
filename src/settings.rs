@@ -1874,6 +1874,7 @@ pub(crate) fn update_pill(cx: &mut Context<Workspace>) -> Option<AnyElement> {
 }
 
 /// 软件更新: where the updater stands and the one next step.
+#[cfg(not(target_family = "wasm"))]
 fn update_row(cx: &mut Context<Workspace>) -> Div {
     let state = crate::local_update::state(cx);
     let detail = match &state {
@@ -1883,6 +1884,11 @@ fn update_row(cx: &mut Context<Workspace>) -> Div {
         crate::local_update::State::Idle => None,
     };
     row(tr("软件更新", "Software update"), detail, div())
+}
+
+#[cfg(target_family = "wasm")]
+fn update_row(_cx: &mut Context<Workspace>) -> Div {
+    row(tr("软件更新", "Software update"), None, div())
 }
 
 /// The app icon resampled once to 176px, its size at 88pt on a 2x screen.

@@ -449,6 +449,7 @@ pub struct Store {
     /// last wrote it (`None`: since then not known).
     synced: std::cell::RefCell<Option<Synced>>,
     /// A 数据库 file as last found the same as its newest version (by name), or made into it.
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     tables_kept: std::cell::RefCell<HashMap<String, (meta::Seen, String)>>,
     /// `save_editor_naming_later` while it saves: whether the title asks for
     /// another file name, which it leaves to `follow_name` (`None`: every

@@ -241,7 +241,12 @@ pub(super) fn change_times_held(root: &Path, merged: &mut Merged) {
 /// nothing can set back; elsewhere a hash of the
 /// contents (a placeholder's are not read: they would download).
 pub(super) fn written(p: &Path, m: Option<&crate::vfs::Metadata>, dataless: bool) -> u64 {
-    use std::hash::{Hash, Hasher};
+    #[cfg(not(target_family = "wasm"))]
+    use std::hash::Hash;
+    use std::hash::Hasher;
+    #[cfg(target_family = "wasm")]
+    let h = rustc_hash::FxHasher::default();
+    #[cfg(not(target_family = "wasm"))]
     let mut h = rustc_hash::FxHasher::default();
     #[cfg(unix)]
     { let _ = (p, dataless); use std::os::unix::fs::MetadataExt; if let Some(m) = m { (m.ino(), m.ctime(), m.ctime_nsec()).hash(&mut h); } }

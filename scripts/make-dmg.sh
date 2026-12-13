@@ -1,5 +1,5 @@
 #!/bin/bash
-# make-dmg.sh <Quiet.app> <out.dmg>: the disk image people install from (release.sh calls it; it
+# make-dmg.sh <local-fs.app> <out.dmg>: the disk image people install from (release.sh calls it; it
 # signs and notarizes the result). One window, laid out once by Finder and kept in the image's
 # .DS_Store: a white background with an arrow (packaging/macos/dmg-background.svg, rendered to the
 # .tiff beside it), Quiet on the left, the Applications link on the right, 128 pt icons, no
@@ -13,7 +13,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/quiet-md-dmg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 stage="$work/root"
 mkdir -p "$stage/.background"
-ditto --norsrc --noextattr --noqtn "$app" "$stage/Quiet.app"
+ditto --norsrc --noextattr --noqtn "$app" "$stage/local-fs.app"
 ln -s /Applications "$stage/Applications"
 cp packaging/macos/dmg-background.tiff "$stage/.background/background.tiff"
 # Window geometry matches the background: 640×400 pt of content under a 32 pt title bar, icons
@@ -45,7 +45,7 @@ on run argv
     set shows item info of o to false
     set shows icon preview of o to true
     set background picture of o to bgPicture
-    set position of item "Quiet.app" of theDisk to {170, 190}
+    set position of item "local-fs.app" of theDisk to {170, 190}
     set position of item "Applications" of theDisk to {470, 190}
     update theDisk without registering applications
     delay 1

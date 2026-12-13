@@ -17,10 +17,10 @@ case "$target" in
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
 # The dist profile (Cargo.toml): LTO, no symbols, line tables in a dSYM.
-binary="${CARGO_TARGET_DIR:-target}/dist/quiet_md"
+binary="${CARGO_TARGET_DIR:-target}/dist/local-fs"
 if [ -n "${MACOS_TARGET:-}" ]; then
   cargo build --profile dist --locked --target "$target"
-  binary="${CARGO_TARGET_DIR:-target}/$target/dist/quiet_md"
+  binary="${CARGO_TARGET_DIR:-target}/$target/dist/local-fs"
 else
   cargo build --profile dist --locked
 fi
@@ -30,12 +30,12 @@ lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
-app="$out/Quiet.app"
+app="$out/local-fs.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$cli" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
-ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/dSYM-quiet-md-$version-macos-$arch.zip"
+ditto -c -k --norsrc --noextattr --noqtn --keepParent "$binary.dSYM/" "$out/dSYM-local-fs-$version-macos-$arch.zip"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 icons="$out/AppIcon.iconset"
 mkdir -p "$icons"
@@ -49,10 +49,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Quiet</string>
-<key>CFBundleDisplayName</key><string>Quiet</string>
+<key>CFBundleName</key><string>local-fs</string>
+<key>CFBundleDisplayName</key><string>local-fs</string>
 <key>CFBundleIdentifier</key><string>com.s1dashu.quietmd</string>
-<key>CFBundleExecutable</key><string>quiet_md</string>
+<key>CFBundleExecutable</key><string>local-fs</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
@@ -106,13 +106,11 @@ PYTHON
   xcrun stapler validate "$app"
   spctl --assess --type execute --verbose=2 "$app"
 fi
-archive="$out/quiet-md-$version-macos-$arch$suffix.zip"
+archive="$out/local-fs-$version-macos-$arch$suffix.zip"
 # No extended attributes: ditto stores them as `._*` entries, which unzip and
 # other tools unpack as real files inside the bundle, breaking its signature
-# ("damaged and can't be opened", #407). The bundle goes in as quiet.md.app, its name
-# before 0.2.1: the updater of 0.2.0 and earlier looks for it (the signature does not
-# cover the folder's name); later updaters take either and install Quiet.app.
-legacy="$out/zip-root/quiet.md.app"
+# ("damaged and can't be opened", #407). The bundle goes in as local-fs.app.
+legacy="$out/zip-root/local-fs.app"
 mkdir "$out/zip-root"
 ditto --norsrc --noextattr --noqtn "$app" "$legacy"
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$legacy" "$archive"
@@ -122,7 +120,7 @@ if unzip -l "$archive" | grep '/\._' >/dev/null; then echo "AppleDouble entries 
 # The download people install from: the same stapled .app beside an /Applications link to drag it onto,
 # in a laid-out window (make-dmg.sh), about a fifth smaller than the zip.
 # The zip above stays the in-app updater's package (latest/update-*.json); both hold the same bundle.
-dmg="$out/quiet-md-$version-macos-$arch$suffix.dmg"
+dmg="$out/local-fs-$version-macos-$arch$suffix.dmg"
 SIGNING_IDENTITY="$SIGNING_IDENTITY" scripts/make-dmg.sh "$app" "$dmg"
 if [ "$SIGNING_IDENTITY" = - ]; then
   codesign --force --sign - "$dmg"
@@ -146,8 +144,8 @@ hdiutil verify -quiet "$dmg"
 mount=$(mktemp -d)
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
 check=0
-codesign --verify --deep --strict "$mount/Quiet.app" && [ -L "$mount/Applications" ] || check=1
+codesign --verify --deep --strict "$mount/local-fs.app" && [ -L "$mount/Applications" ] || check=1
 hdiutil detach -quiet "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
-printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-quiet-md-$version-macos-$arch.zip"
+printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/dSYM-local-fs-$version-macos-$arch.zip"

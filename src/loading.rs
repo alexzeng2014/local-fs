@@ -15,7 +15,9 @@
 //! from the Finder or dropped on the window opens as always.
 
 use crate::settings::tr;
-use crate::store::{Entry, ListProgress, Store};
+use crate::store::{Entry, ListProgress};
+#[cfg(not(target_family = "wasm"))]
+use crate::store::Store;
 use crate::theme::{self, Theme};
 use crate::design::color;
 use gpui::*;

@@ -72,6 +72,7 @@ impl Workspace {
     }
 
     /// 下载 › Excel: every table of the database file `id` as a worksheet of one .xlsx.
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn export_table_excel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(src) = self.store.file_path(id) else { return };
         let stem = src.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or(crate::settings::text("数据库")).to_string();
@@ -91,6 +92,9 @@ impl Workspace {
             if let Ok(Err(e)) = done { crate::logging::write(&format!("xlsx export failed: {e:#}")); }
         }).detach();
     }
+
+    #[cfg(target_family = "wasm")]
+    pub(crate) fn export_table_excel(&mut self, _id: &str, _window: &mut Window, _cx: &mut Context<Self>) {}
 
     /// 新建 › 数据库: a standalone `.sqlite` file in `parent`, opened at once.
     pub(crate) fn create_table(&mut self, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
