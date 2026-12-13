@@ -88,14 +88,6 @@ pub fn browsers() -> Vec<&'static str> {
 pub fn browser_at(i: usize) -> String {
     i.checked_sub(1).and_then(|i| browsers().get(i).copied()).unwrap_or_default().to_string()
 }
-/// Whether ⌘N should make a Markdown file: the preferred 快捷新建 type; when
-/// none is fixed, Markdown in a folder where it is at home (an Obsidian vault,
-/// mostly `.md` files), else the last type created from the 新建 menu.
-pub fn quick_new_markdown_in(markdown_folder: bool) -> bool {
-    let p = prefs();
-    match p.new_default.as_str() { "markdown" => true, "doc" => false, _ => markdown_folder || p.last_new == "markdown" }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -1556,7 +1548,6 @@ impl Workspace {
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = prefs();
-        let new_key = crate::shortcuts::hint("workspace::NewDoc", "⌘N");
         let vim_key = crate::shortcuts::hint("workspace::ToggleVim", "⌘ + Shift + J");
         // 打开链接: which browser a clicked link (and 网页搜索) opens in. The
         // list is what this Mac has, so the row is only there when there is a
@@ -1588,12 +1579,6 @@ impl Workspace {
                 row(tr("启动时打开", "On launch"), desc(tr("上次阅读的文档，或文档文件夹。", "The document read last, or the documents folder.")),
                     segmented("pref-start", &[tr("上次文档", "Last document"), tr("文档文件夹", "Documents folder")], p.start_folder as usize,
                         |w, i, cx| w.set_pref(|p| p.start_folder = i == 1, cx), cx)).into_any_element(),
-                // The key as bound (Ctrl+N off macOS, or the user's own), in every language's text.
-                row(tr("快捷新建默认类型", "Quick new (⌘N)").replace("⌘N", new_key), Some(tr("⌘N 新建时创建的类型；「记住上次」沿用你上次从新建菜单选的类型。", "What ⌘N creates; “Last used” repeats the type you last picked from the New menu.").replace("⌘N", new_key).into()), {
-                    let sel = match p.new_default.as_str() { "doc" => 1, "markdown" => 2, _ => 0 };
-                    self.select("quick-new", vec![tr("记住上次", "Last used"), tr("文档", "Document"), "Markdown"], sel,
-                        |w, i, cx| w.set_pref(|p| p.new_default = ["", "doc", "markdown"][i].into(), cx), cx)
-                }).into_any_element(),
             ]))
             .child(group("group-editing", Some(tr("编辑", "Editing")), vec![
                 row(tr("退格键回到标题", "Backspace returns to title"), desc(tr("在正文开头按退格键时回到标题，第一段文字并入标题。关闭后光标留在正文。", "Backspace at the start of the body moves to the title, joining the first paragraph to it. When off the caret stays in the body.")),
@@ -1850,6 +1835,7 @@ impl Workspace {
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), env!("CARGO_PKG_VERSION"))))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(if cfg!(target_os = "macos") { tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Local-first notes: no account, your documents are files on your Mac.") }
                 else { tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Local-first notes: no account, your documents are files on your computer.") })))
+            .child(group("group-update", None, vec![update_row(cx).into_any_element()]))
                         // The guides of this version beside the ones there are (a first launch's, maybe older).
             .child(group("group-guide", None, vec![row(tr("开始指南", "Getting started"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s guide in a new folder; your existing guides and documents stay as they are.")),
                 button("import-guide", tr("导入最新的开始指南", "Import the latest guide")).on_click(cx.listener(|w, _, window, cx| w.import_guides(window, cx)))).into_any_element()]))
@@ -1889,26 +1875,14 @@ pub(crate) fn update_pill(cx: &mut Context<Workspace>) -> Option<AnyElement> {
 
 /// 软件更新: where the updater stands and the one next step.
 fn update_row(cx: &mut Context<Workspace>) -> Div {
-    use crate::update::State;
-    let state = crate::update::state(cx);
-    let (title, detail): (SharedString, Option<SharedString>) = match &state {
-        State::Idle => (tr("软件更新", "Software update").into(), None),
-        State::Unsupported => (tr("软件更新", "Software update").into(), desc(tr("这个版本不能自动更新，请从网站下载新版本。", "This copy cannot update itself. Download new versions from the website."))),
-        State::Checking => (tr("正在检查更新…", "Checking for updates…").into(), None),
-        State::Current => (tr("已是最新版本", "Quiet is up to date").into(), None),
-        State::Available(m) => (crate::localized_format!("新版本 {} 可用", "Version {} is available", m.version).into(), None),
-        State::Downloading(m) => (crate::localized_format!("正在下载 {}… {:.0}%", "Downloading {}… {:.0}%", m.version, crate::update::progress(m) * 100.).into(), None),
-        State::Ready(m, _) => (crate::localized_format!("{} 已准备好", "{} is ready to install", m.version).into(), desc(tr("重启后完成更新，打开的文档会先保存。", "Quiet restarts to finish; open documents are saved first."))),
-        State::Installing(m) => (crate::localized_format!("{} 将在退出后安装", "{} installs when Quiet quits", m.version).into(), None),
-        State::Failed(e) => (tr("更新失败", "Update failed").into(), Some(e.clone().into())),
+    let state = crate::local_update::state(cx);
+    let detail = match &state {
+        crate::local_update::State::Ready { release, .. } => Some(
+            format!("{} local-fs.{release}", tr("新版本已下载，下次启动自动更新：", "A new version is downloaded; the next launch updates automatically:")).into(),
+        ),
+        crate::local_update::State::Idle => None,
     };
-    let control = match &state {
-        State::Checking | State::Downloading(_) | State::Installing(_) => None,
-        State::Available(_) => Some(button("update-download", tr("下载更新", "Download")).on_click(|_, _, cx| crate::update::download(cx))),
-        State::Ready(..) => Some(button("update-install", tr("重启以更新", "Restart to Update")).on_click(|_, _, cx| crate::update::install(cx))),
-        _ => Some(button("update-check", tr("检查更新", "Check Now")).on_click(|_, _, cx| crate::update::check(true, cx))),
-    };
-    row(title, detail, div().children(control))
+    row(tr("软件更新", "Software update"), detail, div())
 }
 
 /// The app icon resampled once to 176px, its size at 88pt on a 2x screen.
@@ -2867,6 +2841,7 @@ mod preference_tests {
         p.set_lang(Lang::Zh);
         assert!(!p.english);
     }
+
 
     #[test]
     fn system_locale_distinguishes_traditional_and_simplified_chinese() {

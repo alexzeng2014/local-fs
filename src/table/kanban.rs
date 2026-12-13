@@ -40,7 +40,7 @@ fn value_for(opt: Option<OptId>) -> Value {
     match opt { Some(id) => Value::Select(vec![id]), None => Value::Empty }
 }
 
-pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window: &mut Window, cx: &Context<TableView>) -> AnyElement {
+pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, _window: &mut Window, cx: &Context<TableView>) -> AnyElement {
     let Some(f) = stack_field(t, view) else {
         return div().size_full().flex().items_center().justify_center().p(px(24.))
             .child(div().max_w(px(420.)).text_center().text_color(Theme::text_caption())
@@ -58,8 +58,6 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window:
         let (name, color) = column(f, opt);
         let n = recs.len();
         let add = {
-            let fid = fid;
-            let opt = opt;
             div().id(("tb-kb-add", opt.map(|o| o as usize).unwrap_or(usize::MAX))).h(px(30.)).mx(px(6.)).mb(px(6.)).flex_none().flex().items_center().gap(px(6.)).px(px(6.)).rounded(px(6.)).cursor_pointer()
                 .hover(|s| s.bg(Theme::fill_hover())).text_color(Theme::text_caption())
                 .child(icon("plus", 14., Theme::icon()))

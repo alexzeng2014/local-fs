@@ -64,7 +64,7 @@ pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, _window
             let k = category(base, d, r.get(d.id));
             let e = at.entry(k).or_insert((0, 0.));
             e.0 += 1;
-            if let Some(m) = measure { if let Some(x) = number_of(base, m, r.get(m.id)) { e.1 += x; } }
+            if let Some(m) = measure && let Some(x) = number_of(base, m, r.get(m.id)) { e.1 += x; }
         }
         rows = at.into_iter().map(|(k, (c, s))| (k, c, s)).collect();
         rows.sort_by(|a, b| if measure.is_some() { b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal) } else { b.1.cmp(&a.1) });

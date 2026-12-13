@@ -56,7 +56,10 @@ impl Session {
         let doc = &self.docs[i].doc;
         if let Some(x) = arg(a, "at") {
             let id = blocks::resolve(doc, x)?;
-            return match &blocks::find(doc, id).unwrap().kind { BlockKind::Board(_) => Ok(id), k => Err(fail("bad_kind", format!("{x} is a {} block, not a board", blocks::kind_name(k)))) };
+            let Some(b) = blocks::find(doc, id) else {
+                return Err(fail("stale_ref", format!("block {x} is not in this document")).hint("look the block up again with blocks() or outline()"));
+            };
+            return match &b.kind { BlockKind::Board(_) => Ok(id), k => Err(fail("bad_kind", format!("{x} is a {} block, not a board", blocks::kind_name(k)))) };
         }
         blocks::items(doc).iter().find(|it| matches!(it.block.kind, BlockKind::Board(_))).map(|it| it.block.id)
             .ok_or_else(|| fail("bad_kind", format!("{} holds no board", self.docs[i].path)).hint("pass --at <ref> of a board block"))
@@ -64,7 +67,10 @@ impl Session {
 
     fn board_of(&self, i: usize, a: &Value) -> R<(fdl_core::model::BlockId, Board)> {
         let id = self.board_block(i, a)?;
-        match &blocks::find(&self.docs[i].doc, id).unwrap().kind { BlockKind::Board(b) => Ok((id, (**b).clone())), _ => unreachable!() }
+        let Some(b) = blocks::find(&self.docs[i].doc, id) else {
+            return Err(fail("stale_ref", "the board block is not in this document").hint("look the block up again with blocks() or outline()"));
+        };
+        match &b.kind { BlockKind::Board(b) => Ok((id, (**b).clone())), k => Err(fail("bad_kind", format!("that block is a {}, not a board", blocks::kind_name(k)))) }
     }
 
     fn put_board(&mut self, i: usize, id: fdl_core::model::BlockId, board: Board) {

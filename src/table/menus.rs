@@ -351,7 +351,7 @@ pub(crate) fn selection_bar(v: &TableView, _t: &Table, cx: &Context<TableView>) 
 /// two ways out — read the disk's version (dropping these edits), or save over it.
 pub(crate) fn conflict_bar(v: &TableView, cx: &Context<TableView>) -> Option<AnyElement> {
     let state = v.state.clone();
-    if state.read(cx).conflict.is_none() { return None; }
+    state.read(cx).conflict?;
     let line = div().flex_none().px(px(12.)).py(px(6.)).flex().items_center().gap(px(8.))
         .border_b(px(1.)).border_color(Theme::line_divider())
         .child(div().flex_1().min_w_0().text_color(Theme::text_caption()).child(crate::settings::text("这个文件在磁盘上被改过了，你的修改还没有保存")))

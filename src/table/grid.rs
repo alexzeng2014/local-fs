@@ -196,7 +196,7 @@ impl TableView {
             Some(row) => self.apply_cells(vec![(row, fid, value)], cx),
             None => {
                 let tid = self.table;
-                self.edit(cx, |d| d.add_records(tid, None, 1, &[(fid, value)])).first().is_some()
+                !self.edit(cx, |d| d.add_records(tid, None, 1, &[(fid, value)])).is_empty()
             }
         }
     }

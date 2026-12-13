@@ -1141,14 +1141,6 @@ impl Editor {
                 self.changed(window, cx);
                 return self.open_countdown(nid, window, cx);
             }
-            // an empty board, opened over the window at once
-            SlashKind::Board => {
-                let nid = self.core.insert_block(Block::new(BlockKind::Board(std::sync::Arc::default()), RichText::default()));
-                let p = self.core.ensure_paragraph_after(nid);
-                self.core.sel = Selection::caret(Pos::new(p, 0));
-                self.changed(window, cx);
-                return self.open_board(nid, window, cx);
-            }
             // an empty 数据库 in a file of its own, shown in the page
             SlashKind::DataTable => {
                 let Some(src) = new_table_file() else { return };

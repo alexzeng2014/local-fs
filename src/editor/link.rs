@@ -112,7 +112,7 @@ impl Editor {
             && let Some((pos, _)) = super::text::hit_test(&self.cache, p, &[id])
         {
             let cache = self.cache.borrow();
-            let Some(l) = cache.get(&id) else { return None };
+            let l = cache.get(&id)?;
             let at = l.position_for(pos.offset);
             return Some(LinkDrop::Text { pos, caret: Bounds::new(at, size(px(2.), l.line_height)) });
         }

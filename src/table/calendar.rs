@@ -11,7 +11,7 @@ fn date_field<'a>(t: &'a Table, view: &View) -> Option<&'a Field> {
         .or_else(|| t.fields.iter().find(|f| f.ty.is_date() && !f.ty.computed()))
 }
 
-pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, window: &mut Window, cx: &Context<TableView>) -> AnyElement {
+pub(crate) fn render(v: &TableView, base: &Base, t: &Table, view: &View, _window: &mut Window, cx: &Context<TableView>) -> AnyElement {
     let _ = base;
     let Some(f) = date_field(t, view) else {
         return div().size_full().flex().items_center().justify_center().p(px(24.))

@@ -20,6 +20,7 @@ pub(crate) fn seeded(root: &Path) -> std::io::Result<bool> {
 
 /// The device folder build.py writes the guides' metadata under (its
 /// `DEVICE`); seeding makes it this computer's.
+#[cfg(test)]
 const BUNDLED_DEVICE: &str = "guides";
 
 /// A guide document (not an asset or the index).
@@ -105,8 +106,10 @@ pub fn import_files(chinese: bool) -> Vec<(&'static str, std::borrow::Cow<'stati
 }
 
 /// The guides into a new library at `root`, in Chinese or else English.
+#[cfg(test)]
 pub fn initialize(root: &Path, chinese: bool) -> anyhow::Result<()> { seed(root, chinese) }
 
+#[cfg(test)]
 fn seed(root: &Path, chinese: bool) -> anyhow::Result<()> {
     fs::create_dir_all(root)?;
     if seeded(root)? { return Ok(()); }

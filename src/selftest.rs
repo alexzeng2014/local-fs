@@ -60,7 +60,7 @@ struct PhaseReport { scenarios: Vec<Outcome>, running: Option<String>, done: boo
 
 /// What launch 1 leaves for launch 2.
 #[derive(Serialize, Deserialize, Default)]
-struct Carry { doc: String, folder: String, entries: usize }
+struct Carry { doc: String, table: String, entries: usize }
 
 // ---- the command
 
@@ -87,6 +87,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
     let dir = std::path::absolute(dir)?;
     // A library path with spaces and CJK, as users' folders have.
     let library = dir.join("文档库 Library");
+    std::fs::create_dir_all(&library)?;
     let exe = std::env::current_exe()?;
     let timeout = std::env::var(TIMEOUT_ENV).ok().and_then(|s| s.parse().ok()).unwrap_or(180);
     let start = Instant::now();
@@ -96,7 +97,8 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
         let file = dir.join(format!("phase-{phase}.json"));
         let out = std::fs::File::create(dir.join(format!("phase-{phase}.log")))?;
         let mut child = std::process::Command::new(&exe)
-            .env(PHASE_ENV, phase.to_string()).env(DIR_ENV, &dir).env("QUIET_MD_HOME", &library)
+            .env(PHASE_ENV, phase.to_string()).env(DIR_ENV, &dir)
+            .env("LOCAL_FS_HOME", &library).env("LOCAL_FS_NO_UPDATE", "1")
             .env("QUIET_MD_LOG_DIR", dir.join("logs"))
             .env_remove("FDL_SCRIPT").env_remove("QUIET_MD_UPDATE_URL")
             .stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out)
@@ -121,7 +123,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
         if !clean { break }
     }
     let json = serde_json::json!({
-        "app": "quiet.md", "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+        "app": "local-fs", "version": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
         "exe": exe, "library": library, "ok": ok, "ms": start.elapsed().as_millis() as u64, "scenarios": all,
     });
     if let Some(p) = report.parent() { std::fs::create_dir_all(p)?; }
@@ -135,7 +137,7 @@ fn drive(dir: &Path, report: &Path) -> anyhow::Result<bool> {
 
 /// The end of the app's log (a panic's message and place are written there).
 fn log_tail(logs: &Path) -> String {
-    let text = std::fs::read_to_string(logs.join("quiet-md.log")).unwrap_or_default();
+        let text = std::fs::read_to_string(logs.join("local-fs.log")).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     // From the last panic's message, else the last lines.
     let from = lines.iter().rposition(|l| l.contains("PANIC ")).unwrap_or(lines.len().saturating_sub(20));
@@ -189,14 +191,13 @@ macro_rules! scenario {
 
 impl Run {
     async fn phase1(&mut self) {
-        scenario!(self, "first-launch-guides", self.first_launch());
+        scenario!(self, "empty-local-fs-launch", self.first_launch());
         scenario!(self, "new-document-save", self.new_document());
         scenario!(self, "copy-as-markdown", self.copy_markdown());
         scenario!(self, "search", self.search());
-        scenario!(self, "import-markdown-and-folder", self.import());
+        scenario!(self, "new-database-opens", self.database());
         scenario!(self, "trash-and-restore", self.trash_restore());
-        scenario!(self, "board-opens", self.board());
-        scenario!(self, "update-check-and-signature", self.update());
+        scenario!(self, "upstream-update-is-off", self.update());
         self.carry.entries = self.ws(|w, _, _| w.entries.len()).unwrap_or(0);
         let _ = std::fs::write(self.dir.join("carry.json"), serde_json::to_vec(&self.carry).unwrap_or_default());
     }
@@ -263,11 +264,6 @@ impl Run {
         self.any.update(&mut self.cx, |_, window, cx| { window.dispatch_keystroke(ks, cx); }).map_err(|e| e.to_string())
     }
 
-    fn entry_text(&mut self, id: &str) -> Result<String, String> {
-        let id = id.to_string();
-        self.ws(move |w, _, _| w.store.load(&id).map(|d| format!("{}\n{}", d.title.plain_text(), d.plain_text())).map_err(|e| format!("{e:#}")))?
-    }
-
     fn file_of(&mut self, id: &str) -> Result<PathBuf, String> {
         let i = id.to_string();
         // A background write (import, move) leaves the window's store to
@@ -277,17 +273,11 @@ impl Run {
 
     // ---- the scenarios
 
-    /// An empty library is seeded with 开始指南, and the window draws.
+    /// local-fs starts with an empty library, without Quiet's bundled guides.
     async fn first_launch(&mut self) -> Step {
-        self.until("the guides in the list", 30, |w, _, _| !w.entries.is_empty()).await?;
-        let root = crate::store::Store::active_dir();
-        if !crate::guides::seeded(&root).map_err(|e| e.to_string())? { return Err("library not marked as seeded".into()) }
-        let ids: Vec<String> = self.ws(|w, _, _| w.entries.iter().filter(|e| e.meta.folder.is_none()).map(|e| e.id.clone()).collect())?;
-        if ids.len() < 3 { return Err(format!("only {} guide documents", ids.len())) }
-        for id in &ids {
-            let f = self.file_of(id)?;
-            if !f.is_file() { return Err(format!("{} is missing", f.display())) }
-        }
+        self.until("the library to open", 10, |w, _, cx| !w.still_loading(cx)).await?;
+        let docs = self.ws(|w, _, _| w.entries.iter().filter(|e| e.meta.folder.is_none()).map(|e| e.title.to_string()).collect::<Vec<_>>())?;
+        if !docs.is_empty() { return Err(format!("the first library was seeded with guides: {docs:?}")) }
         self.render()?;
         Ok(())
     }
@@ -340,42 +330,25 @@ impl Run {
         Ok(())
     }
 
-    /// A Markdown file and a folder of them (spaces and CJK in every name).
-    async fn import(&mut self) -> Step {
-        let src = self.dir.join("导入 素材 Import");
-        let file = src.join("单个 笔记.md");
-        let folder = src.join("文件夹 Folder");
-        let write = |p: &Path, s: &str| { std::fs::create_dir_all(p.parent().unwrap()).and_then(|_| std::fs::write(p, s)).map_err(|e| e.to_string()) };
-        write(&file, "# 单个 笔记\n\nimportedfilemarker with **bold** and `code`.\n\n- one\n- two\n")?;
-        write(&folder.join("甲 a.md"), "importedfoldermarkerA\n")?;
-        write(&folder.join("子目录 Sub").join("乙 b.md"), "importedfoldermarkerB\n")?;
-        let find = |marker: &'static str| move |w: &mut Workspace| w.entries.iter().find(|e| e.body.contains(marker)).map(|e| e.id.clone());
-        self.ws(|w, window, cx| w.import_paths(std::slice::from_ref(&file), None, false, window, cx))?;
-        self.until("the imported file", 15, move |w, _, _| find("importedfilemarker")(w).is_some()).await?;
-        self.ws(|w, window, cx| w.import_folder(&folder, None, false, window, cx))?;
-        self.until("the imported folder", 15, move |w, _, _| find("importedfoldermarkerA")(w).is_some() && find("importedfoldermarkerB")(w).is_some()).await?;
-        let (one, a, b, dir) = self.ws(move |w, _, _| (
-            find("importedfilemarker")(w), find("importedfoldermarkerA")(w), find("importedfoldermarkerB")(w),
-            w.entries.iter().find(|e| e.meta.folder.as_deref() == Some("文件夹 Folder")).map(|e| e.id.clone()),
-        ))?;
-        let dir = dir.ok_or("no folder 文件夹 Folder in the library")?;
-        for (id, marker) in [(one.clone(), "importedfilemarker"), (a, "importedfoldermarkerA"), (b.clone(), "importedfoldermarkerB")] {
-            let id = id.ok_or(marker)?;
-            let f = self.file_of(&id)?;
-            let disk = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
-            if !disk.contains(marker) { return Err(format!("{} lacks {marker}", f.display())) }
-        }
-        // The sub-folder came along: b sits two folders down.
-        let bf = self.file_of(&b.unwrap())?;
-        if !bf.parent().is_some_and(|p| p.ends_with(Path::new("文件夹 Folder").join("子目录 Sub"))) { return Err(format!("{} is not under 文件夹 Folder/子目录 Sub", bf.display())) }
-        if !self.entry_text(one.as_deref().unwrap())?.contains("bold") { return Err("the imported file lost its text".into()) }
-        self.carry.folder = dir;
+    /// 新建 › 数据库 opens the file's tables and draws the grid.
+    async fn database(&mut self) -> Step {
+        let before = self.ws(|w, _, _| w.entries.len())?;
+        self.ws(|w, window, cx| w.create_table(None, window, cx))?;
+        self.until("the database to open", 10, move |w, _, cx| {
+            w.entries.len() > before && w.editor.as_ref().is_some_and(|e| { let e = e.read(cx); e.table_file && e.table_open() })
+        }).await?;
+        self.settle().await?;
+        let id = self.ws(|w, _, _| w.current.clone())?.ok_or("nothing open")?;
+        let file = self.file_of(&id)?;
+        if file.extension().is_none_or(|x| x != "sqlite") { return Err(format!("{} is not a database", file.display())) }
+        self.render()?;
+        self.carry.table = id;
         Ok(())
     }
 
     /// 移到回收站, then 恢复: the file leaves its place and comes back.
     async fn trash_restore(&mut self) -> Step {
-        let id = self.ws(|w, _, _| w.entries.iter().find(|e| e.body.contains("importedfilemarker")).map(|e| e.id.clone()))?.ok_or("no imported file")?;
+        let id = self.carry.doc.clone();
         let file = self.file_of(&id)?;
         let i = id.clone();
         self.ws(move |w, window, cx| w.delete_docs(std::slice::from_ref(&i), window, cx))?;
@@ -387,18 +360,7 @@ impl Run {
         let i = id.clone();
         self.until("the restored document", 10, move |w, _, _| w.entries.iter().any(|e| e.id == i) && !w.trash.iter().any(|t| t.id == i)).await?;
         let back = self.file_of(&id)?;
-        if !std::fs::read_to_string(&back).is_ok_and(|s| s.contains("importedfilemarker")) { return Err(format!("{} not restored", back.display())) }
-        Ok(())
-    }
-
-    /// 新建 › 画板 opens into the board, which draws.
-    async fn board(&mut self) -> Step {
-        self.ws(|w, window, cx| w.create_board(None, window, cx))?;
-        self.until("the board to open", 10, |w, _, cx| w.editor.as_ref().is_some_and(|e| { let e = e.read(cx); e.board_file && e.board_open() })).await?;
-        self.settle().await?;
-        let id = self.ws(|w, _, _| w.current.clone())?.ok_or("nothing open")?;
-        if !self.file_of(&id)?.is_file() { return Err("no board file".into()) }
-        self.render()?;
+        if !std::fs::read_to_string(&back).is_ok_and(|s| s.contains(BODY)) { return Err(format!("{} not restored", back.display())) }
         Ok(())
     }
 
@@ -412,30 +374,15 @@ impl Run {
         }
     }
 
-    /// 检查更新 against a local server: the manifest is read and validated,
-    /// the package downloads at once, and the release key turns down its
-    /// signature (made with a throwaway key, which does verify it), so nothing
-    /// is staged.
+    /// local-fs never asks Quiet's upstream update feed. A manual check must
+    /// stay idle even though the UI path is exercised.
     async fn update(&mut self) -> Step {
-        let platform = crate::update::platform().ok_or("no update platform")?;
-        let name = crate::update::package_name(UPDATE_VERSION, platform);
-        let signature = update_signature(&name).ok_or("no test signature for this platform")?;
-        let url = serve_update(&name, &signature).map_err(|e| format!("local server: {e}"))?;
-        let dir = self.dir.join("updates");
-        crate::update::redirect(url, dir.clone());
         self.cx.update(|cx| crate::update::check(true, cx));
-        let mut state = crate::update::State::Idle;
-        self.until("the download", 50, |_, _, cx| { state = crate::update::state(cx); !matches!(state, crate::update::State::Checking | crate::update::State::Idle | crate::update::State::Downloading(_)) }).await?;
-        match &state {
-            // Turned down twice (the second download goes past caches), at the full size.
-            crate::update::State::Failed(e) if e.ends_with("(signature)") => {}
-            s => return Err(format!("a package signed by another key ended in {s:?}")),
+        self.settle().await?;
+        match self.cx.update(|cx| crate::update::state(cx)) {
+            crate::update::State::Idle => Ok(()),
+            state => Err(format!("the upstream updater ran: {state:?}")),
         }
-        let staged = dir.join(UPDATE_VERSION);
-        if std::fs::read_dir(&staged).is_ok_and(|mut d| d.next().is_some()) { return Err(format!("the rejected package was kept in {}", staged.display())) }
-        let key = minisign_verify::PublicKey::from_base64(UPDATE_KEY).map_err(|e| e.to_string())?;
-        if !crate::update::signed(UPDATE_PACKAGE, &signature, &name, &key) { return Err("the test key does not verify the package".into()) }
-        Ok(())
     }
 
     /// Launch 2: the document typed in launch 1 opens with its text, and the
@@ -446,8 +393,8 @@ impl Run {
         self.until("the library", 30, |w, _, _| !w.entries.is_empty()).await?;
         let have = self.ws(|w, _, _| w.entries.len())?;
         if have != n { return Err(format!("{have} entries after relaunch, {n} before")) }
-        let (doc, folder) = (self.carry.doc.clone(), self.carry.folder.clone());
-        if !self.ws(move |w, _, _| w.entries.iter().any(|e| e.id == folder))? { return Err("the imported folder is gone".into()) }
+        let (doc, table) = (self.carry.doc.clone(), self.carry.table.clone());
+        if !self.ws(move |w, _, _| w.entries.iter().any(|e| e.id == table))? { return Err("the database is gone".into()) }
         let d = doc.clone();
         self.ws(move |w, window, cx| w.open(&d, window, cx))?;
         let d = doc.clone();
@@ -457,53 +404,4 @@ impl Run {
         self.render()?;
         Ok(())
     }
-}
-
-// ---- the update server
-
-const UPDATE_VERSION: &str = "99.0.0";
-const UPDATE_PACKAGE: &[u8] = b"quiet.md self-test package\n";
-/// A throwaway minisign key (not the release key) and its signatures of
-/// `UPDATE_PACKAGE` under each platform's package name for `UPDATE_VERSION`.
-const UPDATE_KEY: &str = "RWSAXatwncDz4nQwcTTXRM1RbeEkn/+LQLg5kPbhNrWytmawPGQTB7ha";
-const UPDATE_SIG: &str = "RUSAXatwncDz4j6nKamMtjGoHaCy11n2Iv+Ny4fuFOFJDVqup2A7n8yKuJ6ZWJKR3hU/sTtSUyC9G3PqntbEdU3nIpsmkajAsQc=";
-const UPDATE_GLOBAL: &[(&str, &str)] = &[
-    ("quiet-md-99.0.0-macos-arm64.zip", "RTMt7kbuSwZqUNc9Aqh3hasvD8vHz6kLEzykSVnF4UVRAStTBZB8weX87n+yzsLCNLOtPJTwgwXyBdYDJZ4KAw=="),
-    ("quiet-md-99.0.0-macos-x86_64.zip", "GjUIl9SPa5CJmv6cvRiXilWjKyTGcuAnZYAXWa8MfH9bqWxESYu4/wa2f1qOSWZsKNNtrtsQ2r9VjL8PNk/LDg=="),
-    ("quiet-md-99.0.0-windows-x64-setup.exe", "eufYxDk9CukTSPEeaoeMcgVauDpJis4/2ef0MLOBi87Xm3sRvwu7GcaXTxR5p3yosrrcmwKSb/frX7ew37EPDg=="),
-    ("quiet-md-99.0.0-x86_64.AppImage", "bR7dVffRIGbO0y0RBIpHtFqnhlADJcZF8fBkpYc0atxmO3ZIkbTXxITZJhHa+im0vx9rq7z9IcEftZXzGAe+Bg=="),
-];
-
-fn update_signature(name: &str) -> Option<String> {
-    let (_, global) = UPDATE_GLOBAL.iter().find(|(n, _)| *n == name)?;
-    Some(format!("untrusted comment: signature from minisign secret key\n{UPDATE_SIG}\ntrusted comment: {name}\n{global}\n"))
-}
-
-/// Serves the manifest and the package on 127.0.0.1 for the rest of the run;
-/// the update URL to use.
-fn serve_update(name: &str, signature: &str) -> std::io::Result<String> {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let base = format!("http://{}", listener.local_addr()?);
-    let platform = crate::update::platform().unwrap_or_default();
-    let manifest = serde_json::json!({ "version": UPDATE_VERSION, "url": format!("{base}/v{UPDATE_VERSION}/{name}"), "size": UPDATE_PACKAGE.len(), "signature": signature }).to_string();
-    let files = [(format!("/update-{platform}.json"), manifest.into_bytes()), (format!("/v{UPDATE_VERSION}/{name}"), UPDATE_PACKAGE.to_vec())];
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let mut buf = vec![0u8; 4096];
-            let mut got = 0;
-            while got < buf.len() && !buf[..got].windows(4).any(|w| w == b"\r\n\r\n") {
-                match stream.read(&mut buf[got..]) { Ok(0) | Err(_) => break, Ok(n) => got += n }
-            }
-            let req = String::from_utf8_lossy(&buf[..got]);
-            // As a CDN does: the query (the updater's `nocache=` retry) is not part of the file.
-            let path = req.split_whitespace().nth(1).unwrap_or("").split('?').next().unwrap_or("");
-            let reply = match files.iter().find(|(p, _)| p == path) {
-                Some((_, body)) => [format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).into_bytes(), body.clone()].concat(),
-                None => b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
-            };
-            let _ = stream.write_all(&reply);
-        }
-    });
-    Ok(base)
 }

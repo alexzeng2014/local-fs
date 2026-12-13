@@ -76,6 +76,10 @@ pub(crate) fn view_of<'a>(t: &'a Table, name: &str) -> R<&'a View> {
     t.views.iter().find(|v| v.name == name.trim()).ok_or_else(|| fail("not_found", format!("no view {name:?} in {}", t.name)).hint(format!("views: {}", t.views.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", "))))
 }
 
+pub(crate) fn table_of(base: &Base, tid: TableId) -> R<&Table> {
+    base.table(tid).ok_or_else(|| fail("not_found", "that table is not in the file").hint("`quiet table DOC` lists the tables; pick one with --table NAME"))
+}
+
 /// A field type by its key (`single_select`) or the app's name for it (`单选`).
 pub(crate) fn field_type(s: &str) -> R<FieldType> {
     FieldType::ALL.iter().copied().find(|t| loose(t.key()) == loose(s) || loose(t.label()) == loose(s))
@@ -392,7 +396,13 @@ impl Session {
         let i = self.doc_arg(a)?;
         let d = &self.docs[i];
         Ok(match arg(a, "at") {
-            Some(x) => { let id = blocks::resolve(&d.doc, x)?; match &blocks::find(&d.doc, id).unwrap().kind { BlockKind::DataTable(t) => t.clone(), k => return Err(fail("bad_kind", format!("{x} is a {} block, not a 数据库", blocks::kind_name(k)))) } }
+            Some(x) => {
+                let id = blocks::resolve(&d.doc, x)?;
+                let Some(b) = blocks::find(&d.doc, id) else {
+                    return Err(fail("stale_ref", format!("block {x} is not in this document")).hint("look the block up again with blocks() or outline()"));
+                };
+                match &b.kind { BlockKind::DataTable(t) => t.clone(), k => return Err(fail("bad_kind", format!("{x} is a {} block, not a 数据库", blocks::kind_name(k)))) }
+            }
             None => match d.doc.blocks.iter().find_map(|b| if let BlockKind::DataTable(t) = &b.kind { Some(t.clone()) } else { None }) {
                 Some(t) => t,
                 None => return Err(fail("bad_kind", format!("{} holds no 数据库", d.path)).hint("pass --at <ref> of a datatable block")),
@@ -424,7 +434,7 @@ impl Session {
         Ok((k, t.id))
     }
 
-    pub(crate) fn tab(&self, k: usize, tid: TableId) -> &Table { self.tables[k].doc.base.table(tid).unwrap() }
+    pub(crate) fn tab(&self, k: usize, tid: TableId) -> R<&Table> { table_of(&self.tables[k].doc.base, tid) }
 
     /// Rows as text by field name, with their ids: a view's or the whole
     /// table's, filtered, sorted and grouped as asked; `limit` / `offset`
@@ -432,7 +442,7 @@ impl Session {
     pub(crate) fn table(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
         let base = &self.tables[k].doc.base;
-        let t0 = base.table(tid).unwrap();
+        let t0 = table_of(base, tid)?;
         let q = query_of(t0, a)?;
         let (t, res) = run(base, t0, &q);
         let total = res.records.len();
@@ -484,7 +494,7 @@ impl Session {
     fn matching(&self, k: usize, tid: TableId, a: &Value) -> R<Vec<RecId>> {
         if items(a, "where").is_empty() { return Err(fail("bad_args", "where: give at least one condition (FIELD OP VALUE)")); }
         let base = &self.tables[k].doc.base;
-        let t = base.table(tid).unwrap();
+        let t = table_of(base, tid)?;
         let q = query_of(t, a)?;
         let (t, res) = run(base, t, &q);
         Ok(res.records.iter().map(|i| t.records[*i].id).collect())
@@ -512,7 +522,7 @@ impl Session {
 
     /// The fields an object of cells names, checked: there, and not computed.
     fn fields_of(&self, k: usize, tid: TableId, cells: &serde_json::Map<String, Value>) -> R<Vec<(FieldId, String)>> {
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         cells.iter().filter(|(name, _)| name.as_str() != "_id").map(|(name, v)| {
             let f = field_of(t, name)?;
             if f.ty.computed() { return Err(fail("read_only", format!("{name:?} is a {} field, computed by the table", f.ty.key()))); }
@@ -527,12 +537,12 @@ impl Session {
     }
 
     /// New rows at the end, as pasted: `paste` adds a row per line past the ones given.
-    pub(crate) fn append_rows(&mut self, k: usize, tid: TableId, fids: &[FieldId], lines: Vec<Vec<String>>) -> Vec<RecId> {
+    pub(crate) fn append_rows(&mut self, k: usize, tid: TableId, fids: &[FieldId], lines: Vec<Vec<String>>) -> R<Vec<RecId>> {
         let t = &mut self.tables[k];
-        let before: HashSet<RecId> = t.doc.base.table(tid).unwrap().records.iter().map(|r| r.id).collect();
+        let before: HashSet<RecId> = table_of(&t.doc.base, tid)?.records.iter().map(|r| r.id).collect();
         let n = lines.len();
         if fids.is_empty() { t.doc.add_records(tid, None, n, &[]); } else { t.doc.paste(tid, &[], fids, &lines); }
-        t.doc.base.table(tid).unwrap().records.iter().map(|r| r.id).filter(|id| !before.contains(id)).collect()
+        Ok(table_of(&t.doc.base, tid)?.records.iter().map(|r| r.id).filter(|id| !before.contains(id)).collect())
     }
 
     pub(crate) fn table_add(&mut self, a: &Value) -> R<Value> {
@@ -542,7 +552,7 @@ impl Session {
         for r in &rows {
             let cells = self.fields_of(k, tid, r)?;
             let (fids, line): (Vec<FieldId>, Vec<String>) = cells.into_iter().unzip();
-            made.extend(self.append_rows(k, tid, &fids, vec![line]));
+            made.extend(self.append_rows(k, tid, &fids, vec![line])?);
         }
         let t = &mut self.tables[k];
         t.log.push(format!("+ {} row(s)", made.len()));
@@ -550,9 +560,9 @@ impl Session {
     }
 
     /// `r12 三体`: a row as a log line names it.
-    fn row_label(&self, k: usize, tid: TableId, id: RecId) -> String {
-        let t = self.tab(k, tid);
-        match t.record(id).map(|r| t.title(r)).filter(|s| !s.is_empty()) { Some(s) => format!("r{id} {}", blocks::clip(&s, 40)), None => format!("r{id}") }
+    fn row_label(&self, k: usize, tid: TableId, id: RecId) -> R<String> {
+        let t = self.tab(k, tid)?;
+        Ok(match t.record(id).map(|r| t.title(r)).filter(|s| !s.is_empty()) { Some(s) => format!("r{id} {}", blocks::clip(&s, 40)), None => format!("r{id}") })
     }
 
     pub(crate) fn table_update(&mut self, a: &Value) -> R<Value> {
@@ -570,11 +580,11 @@ impl Session {
         let mut log = vec![];
         for r in &rows {
             let id = row_id(r.get("_id").and_then(Value::as_str).ok_or_else(|| fail("bad_args", "each row to update needs its _id (r12)"))?)?;
-            if self.tab(k, tid).record(id).is_none() { return Err(fail("not_found", format!("no row r{id}")).hint("`quiet table DOC` lists the rows")); }
+            if self.tab(k, tid)?.record(id).is_none() { return Err(fail("not_found", format!("no row r{id}")).hint("`quiet table DOC` lists the rows")); }
             let cells = self.fields_of(k, tid, r)?;
             let (fids, line): (Vec<FieldId>, Vec<String>) = cells.into_iter().unzip();
             if !fids.is_empty() { self.tables[k].doc.paste(tid, &[id], &fids, &[line]); }
-            log.push(self.row_label(k, tid, id));
+            log.push(self.row_label(k, tid, id)?);
             done.push(format!("r{id}"));
         }
         let t = &mut self.tables[k];
@@ -590,8 +600,9 @@ impl Session {
             _ if a.get("where").is_some() => self.matching(k, tid, a)?,
             _ => return Err(fail("bad_args", "rows: the ids to delete, or where: conditions picking them")),
         };
-        if let Some(x) = ids.iter().find(|id| self.tab(k, tid).record(**id).is_none()) { return Err(fail("not_found", format!("no row r{x}"))); }
-        let labels: Vec<String> = ids.iter().map(|id| self.row_label(k, tid, *id)).collect();
+        let t = self.tab(k, tid)?;
+        if let Some(x) = ids.iter().find(|id| t.record(**id).is_none()) { return Err(fail("not_found", format!("no row r{x}"))); }
+        let labels: Vec<String> = ids.iter().map(|id| self.row_label(k, tid, *id)).collect::<R<_>>()?;
         let t = &mut self.tables[k];
         if !ids.is_empty() { t.doc.remove_records(tid, &ids); t.log.push(format!("- {}", labels.join(", "))); }
         Ok(json!({ "src": t.src, "deleted": ids.len(), "rows": labels }))

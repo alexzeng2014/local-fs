@@ -16,7 +16,7 @@ use std::time::Duration;
 const REPO: &str = "alexzeng2014/local-fs";
 const ASSET: &str = "local-fs-win-x64.exe";
 /// The release this build came from: the number after the last `.` in the tag.
-pub const RELEASE: u64 = 17;
+pub const RELEASE: u64 = 18;
 const CHECK_EVERY: Duration = Duration::from_secs(12 * 3600);
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -99,7 +99,7 @@ fn fetch_release(tag: &str, release: u64, url: &str, body: &str) -> Option<PathB
         return None;
     }
     if let Some(want) = notes_sha(body) {
-        let Some(got) = sha256_of(&part) else { return None };
+        let got = sha256_of(&part)?;
         if got != want {
             crate::logging::write(&format!("update: {tag} has SHA256 {got}, notes say {want}: dropped"));
             let _ = std::fs::remove_file(&part);

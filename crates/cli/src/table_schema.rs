@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::fail::{R, fail};
 use crate::session::{Session, arg, flag, need};
-use crate::tables::{cell_text, cond_arg, filter_text, field_names, field_of, field_type, items, key_of, loose, names, names_arg, sort_arg, sort_text, stat_named, view_kind, view_of};
+use crate::tables::{cell_text, cond_arg, filter_text, field_names, field_of, field_type, items, key_of, loose, names, names_arg, sort_arg, sort_text, stat_named, table_of, view_kind, view_of};
 
 /// `,`, tab or `;`: whichever the CSV's first line has most of (as `csv::import` reads it).
 fn separator(text: &str) -> char {
@@ -73,7 +73,7 @@ impl Session {
     /// A field's settings from `a`: options, formula, link, lookup, format, rollup.
     fn field_opts(&mut self, k: usize, tid: TableId, f: &mut Field, a: &Value, new: bool) -> R<()> {
         let base = &self.tables[k].doc.base;
-        let t = base.table(tid).unwrap();
+        let t = table_of(base, tid)?;
         let want = |key: &str| a.get(key).is_some_and(|v| !v.is_null());
         let only = |key: &str, ok: bool, what: &str| if want(key) && !ok { Err(fail("bad_args", format!("--{key} is for {what} fields; {} is a {}", f.name, f.ty.key()))) } else { Ok(()) };
         only("options", f.ty.select(), "single_select, multi_select and person")?;
@@ -120,7 +120,7 @@ impl Session {
 
     pub(crate) fn table_field_add(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let n = need(a, "name")?;
         let name = free("field", n, t.fields.iter().any(|f| f.name.eq_ignore_ascii_case(n.trim())))?;
         let ty = field_type(arg(a, "type").unwrap_or("text"))?;
@@ -129,9 +129,13 @@ impl Session {
         self.field_opts(k, tid, &mut f, a, true)?;
         let doc = &mut self.tables[k].doc;
         let id = doc.add_field(tid, at, &f.name, ty, f.opts.clone()).ok_or_else(|| fail("io", "the field could not be added"))?;
-        if !f.desc.is_empty() { let mut x = doc.base.table(tid).unwrap().field(id).unwrap().clone(); x.desc = f.desc.clone(); doc.change_field(tid, x); }
-        let t = self.tab(k, tid);
-        let made = t.field(id).unwrap();
+        if !f.desc.is_empty() {
+            let mut x = table_of(&doc.base, tid)?.field(id)
+                .ok_or_else(|| fail("io", "the field was added but could not be read back"))?.clone();
+            x.desc = f.desc.clone(); doc.change_field(tid, x);
+        }
+        let t = self.tab(k, tid)?;
+        let made = t.field(id).ok_or_else(|| fail("io", "the field was added but could not be read back"))?;
         let mut out = json!({ "src": self.tables[k].src, "table": t.name, "added": made.name, "type": ty.key() });
         if let Some(b) = made.opts.back.and_then(|b| made.opts.link_table.and_then(|o| self.tables[k].doc.base.table(o)).and_then(|o| o.field(b).map(|x| format!("{}.{}", o.name, x.name)))) { out["mirror"] = json!(b); }
         let tname = t.name.clone();
@@ -144,7 +148,7 @@ impl Session {
     /// `lookup`, `rollup`, `format`. Reports cells a type change could not carry over.
     pub(crate) fn table_field_change(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let old = field_of(t, need(a, "field")?)?.clone();
         let primary = t.fields[0].id == old.id;
         let mut f = old.clone();
@@ -185,13 +189,13 @@ impl Session {
         if f == old { return Ok(json!({ "src": self.tables[k].src, "field": old.name, "changed": false })); }
         // what the cells were, to tell which the change empties
         let base = &self.tables[k].doc.base;
-        let t = base.table(tid).unwrap();
+        let t = table_of(base, tid)?;
         let before: Vec<(RecId, String)> = t.records.iter().filter(|r| !r.get(old.id).is_empty()).map(|r| (r.id, field::display_in(base, &old, r.get(old.id)))).collect();
         let dropped_opts: Vec<(RecId, String)> = if f.ty.select() { t.records.iter().filter(|r| matches!(r.get(old.id), Cell::Select(ids) if ids.iter().any(|i| !f.opts.options.iter().any(|o| o.id == *i)))).map(|r| (r.id, field::display_in(base, &old, r.get(old.id)))).collect() } else { vec![] };
         let doc = &mut self.tables[k].doc;
         doc.change_field(tid, f.clone());
-        let t = self.tables[k].doc.base.table(tid).unwrap();
-        let now = t.field(old.id).unwrap().clone();
+        let t = table_of(&self.tables[k].doc.base, tid)?;
+        let now = t.field(old.id).ok_or_else(|| fail("io", "the field change did not land"))?.clone();
         let lost: Vec<Value> = if now.ty != old.ty && !now.ty.computed() {
             before.iter().filter(|(id, _)| t.record(*id).is_some_and(|r| r.get(old.id).is_empty())).map(|(id, s)| json!({ "row": format!("r{id}"), "was": s })).collect()
         } else { vec![] };
@@ -212,7 +216,7 @@ impl Session {
 
     pub(crate) fn table_field_delete(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let list = names_arg(a, "fields");
         if list.is_empty() { return Err(fail("bad_args", "fields: the names of the fields to delete")); }
         let mut ids: Vec<FieldId> = vec![];
@@ -246,7 +250,7 @@ impl Session {
     pub(crate) fn table_views(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
         let base = &self.tables[k].doc.base;
-        let t = base.table(tid).unwrap();
+        let t = table_of(base, tid)?;
         let name = |id: FieldId| t.field(id).map_or("?".to_string(), |f| f.name.clone());
         let views: Vec<Value> = t.views.iter().map(|w| {
             let o = &w.opts;
@@ -266,7 +270,7 @@ impl Session {
 
     pub(crate) fn table_view_add(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let n = need(a, "name")?;
         let name = free("view", n, t.views.iter().any(|v| v.name == n.trim()))?;
         let kind = arg(a, "kind").map(view_kind).transpose()?.unwrap_or(ViewKind::Grid);
@@ -280,7 +284,7 @@ impl Session {
 
     pub(crate) fn table_view_rename(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let v = view_of(t, need(a, "view")?)?;
         let (vid, old) = (v.id, v.name.clone());
         let n = need(a, "name")?;
@@ -292,7 +296,7 @@ impl Session {
 
     pub(crate) fn table_view_delete(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let v = view_of(t, need(a, "view")?)?;
         if t.views.len() <= 1 { return Err(fail("bad_args", format!("{} is the only view of {}: a table keeps one", v.name, t.name)).hint("add another view first, or change this one with `quiet table view set`")); }
         let (vid, name) = (v.id, v.name.clone());
@@ -307,7 +311,7 @@ impl Session {
     /// fields a 看板 / 日历 / 甘特 uses, `stats` {field: stat}.
     pub(crate) fn table_view_set(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let mut v = view_of(t, need(a, "view")?)?.clone();
         let before = v.clone();
         for c in names_arg(a, "clear") {
@@ -385,7 +389,7 @@ impl Session {
     pub(crate) fn table_rename(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
         let base = &self.tables[k].doc.base;
-        let old = base.table(tid).unwrap().name.clone();
+        let old = table_of(base, tid)?.name.clone();
         let n = need(a, "name")?;
         let name = free("table", n, base.tables.iter().any(|t| t.id != tid && t.name.eq_ignore_ascii_case(n.trim())))?;
         self.tables[k].doc.rename_table(tid, &name);
@@ -398,7 +402,7 @@ impl Session {
     pub(crate) fn table_remove(&mut self, a: &Value) -> R<Value> {
         let (k, tid) = self.open_table(a)?;
         let base = &self.tables[k].doc.base;
-        let t = base.table(tid).unwrap();
+        let t = table_of(base, tid)?;
         if base.tables.len() <= 1 { return Err(fail("bad_args", format!("{} is the only table in {}: a file keeps one", t.name, self.tables[k].src)).hint("`quiet rm DOC` moves the whole file to the trash")); }
         let links: Vec<String> = base.tables.iter().filter(|o| o.id != tid).flat_map(|o| o.fields.iter().filter(|f| f.ty == FieldType::Link && f.opts.link_table == Some(tid)).map(move |f| format!("{}.{}", o.name, f.name))).collect();
         if !links.is_empty() && !flag(a, "force") {
@@ -433,7 +437,7 @@ impl Session {
         };
         // `_id` (as `quiet table --as csv` has none, but a JSON read does) is not a column to write
         let cols: Vec<usize> = (0..header.len()).filter(|i| header[*i] != "_id" && !header[*i].is_empty()).collect();
-        let t = self.tab(k, tid);
+        let t = self.tab(k, tid)?;
         let missing: Vec<&str> = cols.iter().map(|i| header[*i].as_str()).filter(|h| t.field_named(h).is_none()).collect();
         let mut made = vec![];
         if !missing.is_empty() {
@@ -441,7 +445,8 @@ impl Session {
                 return Err(fail("not_found", format!("{} has no field {}", t.name, missing.iter().map(|m| format!("{m:?}")).collect::<Vec<_>>().join(", "))).hint(format!("pass --create-fields to add them (types guessed from the values); fields: {}", field_names(t))));
             }
             for h in missing.iter().map(|s| s.to_string()).collect::<Vec<_>>() {
-                let i = header.iter().position(|x| *x == h).unwrap();
+                let i = header.iter().position(|x| *x == h)
+                    .ok_or_else(|| fail("bad_args", format!("the CSV names field {h:?} more than once or not at all")))?;
                 let texts: Vec<String> = rows.iter().map(|r| r.get(i).map(cell_text).unwrap_or_default()).collect();
                 free("field", &h, false)?;
                 let ty = field::infer_type(texts.iter().map(String::as_str));
@@ -451,8 +456,8 @@ impl Session {
                 made.push(json!({ "name": h, "type": ty.key() }));
             }
         }
-        let t = self.tab(k, tid);
-        let fields: Vec<Field> = cols.iter().map(|i| t.field_named(&header[*i]).unwrap().clone()).collect();
+        let t = self.tab(k, tid)?;
+        let fields: Vec<Field> = cols.iter().map(|i| field_of(t, &header[*i]).cloned()).collect::<R<_>>()?;
         if let Some(f) = fields.iter().find(|f| f.ty.computed() || f.ty == FieldType::Note) { return Err(fail("read_only", format!("{:?} is a {} field: drop that column", f.name, f.ty.key()))); }
         let mut lines = vec![];
         for r in &rows {
@@ -460,8 +465,8 @@ impl Session {
             lines.push(line);
         }
         let fids: Vec<FieldId> = fields.iter().map(|f| f.id).collect();
-        let added = self.append_rows(k, tid, &fids, lines);
-        let tname = self.tab(k, tid).name.clone();
+        let added = self.append_rows(k, tid, &fids, lines)?;
+        let tname = self.tab(k, tid)?.name.clone();
         let t = &mut self.tables[k];
         t.log.push(format!("+ {} row(s) imported into {tname}{}", added.len(), if made.is_empty() { String::new() } else { format!(", new field(s): {}", made.iter().map(|m| m["name"].as_str().unwrap_or("")).collect::<Vec<_>>().join(", ")) }));
         Ok(json!({ "src": t.src, "table": tname, "added": added.iter().map(|id| format!("r{id}")).collect::<Vec<_>>(), "created_fields": made }))

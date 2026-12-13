@@ -23,7 +23,6 @@ pub enum SlashKind {
     Button,
     File,
     Reminder,
-    Board,
     DataTable,
 }
 
@@ -186,7 +185,7 @@ pub const SLASH_ITEMS: &[SlashItem] = &[
 
 /// What a Markdown file can hold: blocks Markdown writes back as they are.
 pub fn markdown_ok(kind: SlashKind) -> bool {
-    !matches!(kind, SlashKind::File | SlashKind::Grid | SlashKind::Callout | SlashKind::Formula | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::Board | SlashKind::DataTable)
+    !matches!(kind, SlashKind::File | SlashKind::Grid | SlashKind::Callout | SlashKind::Formula | SlashKind::Button | SlashKind::Reminder | SlashKind::Countdown | SlashKind::DataTable)
 }
 
 /// Whether a basic-group item shows in the icon grid. 文本 shows only where
@@ -413,7 +412,7 @@ mod tests {
         assert_eq!(SLASH_ITEMS[r[0]].label, "表格");
         let r = filter_slash("cy");
         assert!(r.iter().all(|i| SLASH_ITEMS[*i].group == 1));
-        // 子页面列表 left the menu with folders (pages no longer hold pages); 画板 left with local-fs.
+        // 子页面列表 left the menu with folders (pages no longer hold pages).
         assert_eq!(r.len(), 9);
         assert!(filter_slash("zzz").is_empty());
         assert_eq!(SLASH_ITEMS[filter_slash("djs")[0]].label, "倒计时");

@@ -367,10 +367,8 @@ struct Cell {
 fn worksheet(xml: &str, shared: &[String], styles: &Styles, date1904: bool) -> Result<(Vec<Vec<String>>, Vec<Vec<CellKind>>, usize)> {
     let mut rows: BTreeMap<u32, BTreeMap<u32, Cell>> = BTreeMap::new();
     let mut missing = 0usize;
-    let mut at_row: Option<u32> = None;
     let mut at_col: Option<u32> = None;
     let mut row = 0u32;
-    let mut col = 0u32;
     // the cell being read
     let mut cell: Option<(u32, u32, CellBuilder)> = None;
     let mut reader = Reader::from_str(xml);
@@ -380,8 +378,7 @@ fn worksheet(xml: &str, shared: &[String], styles: &Styles, date1904: bool) -> R
         match ev {
             Event::Start(e) | Event::Empty(e) => match local(&e).as_str() {
                 "row" => {
-                    at_row = attr(&e, "r").and_then(|s| s.parse().ok());
-                    row = at_row.unwrap_or(row + 1);
+                    row = attr(&e, "r").and_then(|s| s.parse().ok()).unwrap_or(row + 1);
                     at_col = None;
                 }
                 "c" => {
@@ -399,24 +396,21 @@ fn worksheet(xml: &str, shared: &[String], styles: &Styles, date1904: bool) -> R
                 _ => {}
             },
             Event::Text(t) => {
-                if let Some((_, _, b)) = cell.as_mut() {
-                    if let Ok(s) = t.unescape() {
-                        match mode {
-                            Mode::Value => b.value.push_str(&s),
-                            Mode::Text => b.text.push_str(&s),
-                            Mode::Formula => b.has_formula = true,
-                            Mode::None => {}
-                        }
+                if let (Some((_, _, b)), Ok(s)) = (cell.as_mut(), t.unescape()) {
+                    match mode {
+                        Mode::Value => b.value.push_str(&s),
+                        Mode::Text => b.text.push_str(&s),
+                        Mode::Formula => b.has_formula = true,
+                        Mode::None => {}
                     }
                 }
             }
             Event::End(e) => match local_end(&e).as_str() {
                 "v" | "f" | "t" => mode = Mode::None,
                 "c" => {
-                    if let Some((r, c, b)) = cell.take() {
-                        if let Some(value) = b.finish(shared, styles, date1904, &mut missing) {
-                            rows.entry(r).or_default().insert(c, value);
-                        }
+                    if let Some((r, c, b)) = cell.take()
+                        && let Some(value) = b.finish(shared, styles, date1904, &mut missing) {
+                        rows.entry(r).or_default().insert(c, value);
                     }
                     mode = Mode::None;
                 }
@@ -427,7 +421,6 @@ fn worksheet(xml: &str, shared: &[String], styles: &Styles, date1904: bool) -> R
         }
     }
     // dense rows, empty ones dropped (as CSV import does), trailing cells trimmed
-    let max_col = rows.values().flat_map(|r| r.keys().copied()).max();
     let mut out_rows = vec![];
     let mut out_kinds = vec![];
     for (_, cells) in rows {
@@ -441,7 +434,6 @@ fn worksheet(xml: &str, shared: &[String], styles: &Styles, date1904: bool) -> R
         out_rows.push(line);
         out_kinds.push(kinds);
     }
-    let _ = max_col;
     Ok((out_rows, out_kinds, missing))
 }
 
@@ -785,5 +777,51 @@ impl ZipWrite {
         self.out.extend_from_slice(&start.to_le_bytes());
         self.out.extend_from_slice(&0u16.to_le_bytes());
         self.out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sheet(xml: &str, shared: &[String]) -> (Vec<Vec<String>>, Vec<Vec<CellKind>>, usize) {
+        let styles = Styles { xfs: vec![], formats: HashMap::new() };
+        worksheet(xml, shared, &styles, false).unwrap()
+    }
+
+    #[test]
+    fn explicit_row_and_cell_coordinates_are_sorted_dense() {
+        let (rows, kinds, missing) = sheet(r#"
+            <worksheet><sheetData>
+                <row r="2"><c r="C2" t="inlineStr"><is><t>two</t></is></c></row>
+                <row r="1"><c r="A1" t="inlineStr"><is><t>head</t></is></c></row>
+            </sheetData></worksheet>"#, &[]);
+        assert_eq!(rows, [vec!["head"], vec!["", "", "two"]]);
+        assert_eq!(kinds[1][2], CellKind::Text);
+        assert_eq!(missing, 0);
+    }
+
+    #[test]
+    fn cells_without_coordinates_follow_the_last_one() {
+        let (rows, _, _) = sheet(r#"
+            <worksheet><sheetData>
+                <row><c t="inlineStr"><is><t>alpha</t></is></c><c t="inlineStr"><is><t>beta</t></is></c></row>
+                <row r="4"><c r="B4" t="inlineStr"><is><t>named</t></is></c><c t="inlineStr"><is><t>next</t></is></c></row>
+            </sheetData></worksheet>"#, &[]);
+        assert_eq!(rows, [vec!["alpha", "beta"], vec!["", "named", "next"]]);
+    }
+
+    #[test]
+    fn shared_strings_and_cached_formulas_read_but_uncached_ones_count() {
+        let shared = vec!["first".to_string(), "second".to_string()];
+        let (rows, kinds, missing) = sheet(r#"
+            <worksheet><sheetData>
+                <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>
+                <row r="2"><c r="A2"><f>x</f></c><c r="B2"><f>y</f><v>7</v></c></row>
+            </sheetData></worksheet>"#, &shared);
+        assert_eq!(rows, [vec!["first", "second"], vec!["", "7"]]);
+        assert_eq!(kinds[0], [CellKind::Text, CellKind::Text]);
+        assert_eq!(kinds[1][0], CellKind::General);
+        assert_eq!(missing, 1);
     }
 }

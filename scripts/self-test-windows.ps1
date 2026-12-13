@@ -2,12 +2,12 @@
 # fresh folder (spaces and CJK in its path, as users' have), runs the app's
 # built-in checks (src/selftest.rs) on a temporary library, then uninstalls
 # and checks the program is gone. Never touches the real library. Usage:
-#   scripts/self-test-windows.ps1 -Installer <quiet-md-…-windows-x64-setup.exe> [-Output <dir>]
+#   scripts/self-test-windows.ps1 -Installer <local-fs-…-windows-x64-setup.exe> [-Output <dir>]
 # The output dir gets report.json, logs, the install log and, for a failed
 # scenario, its screenshot. Exit code 0: every scenario passed.
 param(
     [Parameter(Mandatory)] [string]$Installer,
-    [string]$Output = (Join-Path ([IO.Path]::GetTempPath()) "quiet-md-self-test-$([guid]::NewGuid().ToString('N'))")
+    [string]$Output = (Join-Path ([IO.Path]::GetTempPath()) "local-fs-self-test-$([guid]::NewGuid().ToString('N'))")
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Output | Out-Null
@@ -16,8 +16,8 @@ $Installer = (Resolve-Path $Installer).Path
 # "quiet-md 自检 安装" spelt in code points: Windows PowerShell reads a
 # script without a BOM in the ANSI code page.
 $cjk = -join ([char]0x81EA, [char]0x68C0, ' ', [char]0x5B89, [char]0x88C5)
-$place = Join-Path ([IO.Path]::GetTempPath()) "quiet-md $cjk $([guid]::NewGuid().ToString('N').Substring(0, 8))"
-$exe = Join-Path $place 'quiet_md.exe'
+$place = Join-Path ([IO.Path]::GetTempPath()) "local-fs $cjk $([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$exe = Join-Path $place 'local-fs.exe'
 
 $install = Start-Process -FilePath $Installer -Wait -PassThru -ArgumentList @(
     '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', "/DIR=`"$place`"", "/LOG=`"$Output\install.log`"")

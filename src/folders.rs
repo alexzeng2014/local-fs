@@ -71,28 +71,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 新建 › 画板: a standalone `.excalidraw` file in `parent`, opened at once.
-    pub(crate) fn create_board(&mut self, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        self.create_menu = None;
-        let p = parent.clone();
-        if !self.save_before(cx, move |w, window, cx| w.create_board(p.clone(), window, cx)) { return; }
-        let file_before = self.store.track_file_changes();
-        match self.store.create_board_in(crate::settings::text("未命名画板"), &crate::whiteboard::Board::default(), parent.as_deref()) {
-            Ok(id) => {
-                self.search_open = false;
-                self.doc_info = None;
-                self.entries.set(self.store.list());
-                self.sort();
-                if let Some(p) = &parent { self.expanded.insert(p.clone()); }
-                self.search.update(cx, |s, cx| s.set_text("", cx));
-                self.open(&id, window, cx);
-            }
-            Err(e) => self.status = crate::app::SaveStatus::Failed(crate::localized_format!("新建失败：{}", "Could not create document: {}", crate::settings::diagnostic(&e.to_string()))),
-        }
-        self.remember_files(file_before, tr("新建画板", "New board"));
-        cx.notify();
-    }
-
     /// 下载 › Excel: every table of the database file `id` as a worksheet of one .xlsx.
     pub(crate) fn export_table_excel(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(src) = self.store.file_path(id) else { return };
@@ -134,17 +112,6 @@ impl Workspace {
         }
         self.remember_files(file_before, tr("新建数据库", "New database"));
         cx.notify();
-    }
-
-    /// The 快捷新建 type for a document made under `parent`: Markdown in a
-    /// folder where it is at home (`markdown_by_default`), as Settings say otherwise.
-    pub(crate) fn quick_markdown(&self, parent: Option<&str>) -> bool {
-        let dir = match parent.map(|p| (p, crate::shared_store::top_of_row(p))) {
-            Some((_, Some(key))) => self.store.top_path(key),
-            Some((p, None)) => self.store.folder_dir(Some(p)),
-            None => self.store.folder_dir(None),
-        };
-        crate::settings::quick_new_markdown_in(dir.is_some_and(|d| fdl_core::markdown::markdown_by_default(&d)))
     }
 
     pub(crate) fn creation_parent(&self) -> Option<String> {

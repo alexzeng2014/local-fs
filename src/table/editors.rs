@@ -322,7 +322,6 @@ pub(crate) fn files_popup(_v: &TableView, t: &Table, rec: RecId, fid: FieldId, c
 /// Pick files and copy them into the library's assets, then append them to the cell.
 /// Copy a file into the library's assets (`files/<uuid>/<name>`), as an 附件 cell holds it.
 fn store_attachment(p: &std::path::Path) -> Option<Attachment> {
-    use fdl_core::vfs::PathExt as _;
     let root = crate::store::Store::active_dir();
     let name = p.file_name().map(|n| n.to_string_lossy().to_string())?;
     let dir = crate::store::Store::assets_dir().join("files").join(uuid::Uuid::new_v4().to_string());

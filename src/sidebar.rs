@@ -14,9 +14,9 @@ use gpui::{prelude::FluentBuilder, *};
 const ROW_MENU_W: f32 = crate::design::menu_w::SM;
 const ROW_ITEM: f32 = crate::design::menu::ROW_H;
 const ROW_DIVIDER: f32 = crate::design::menu::SEP_H;
-const ROW_ITEMS: usize = 10;
+const ROW_ITEMS: usize = 11;
 const ROW_DIVIDERS: usize = 2;
-const DOWNLOAD_INDEX: usize = 6;
+const DOWNLOAD_INDEX: usize = 7;
 const DIVIDERS_BEFORE_DOWNLOAD: usize = 1;
 
 const fn row_menu_height(items: usize, dividers: usize) -> f32 {
@@ -27,8 +27,8 @@ const fn row_sub_top(menu_top: f32) -> f32 {
     menu_top + DOWNLOAD_INDEX as f32 * ROW_ITEM + DIVIDERS_BEFORE_DOWNLOAD as f32 * ROW_DIVIDER
 }
 
-const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 345.);
-const _: () = assert!(row_sub_top(0.) == 200.5);
+const _: () = assert!(row_menu_height(ROW_ITEMS, ROW_DIVIDERS) == 377.);
+const _: () = assert!(row_sub_top(0.) == 232.5);
 
 /// Sidebar geometry (measured from the window edge), shared by the
 /// document sidebar and 设置's: selection pills start 14pt in, every row is
@@ -761,6 +761,11 @@ impl Workspace {
         let (dup, mv, path, pin, dl, ren, del) = (doc.clone(), m.id.clone(), doc.clone(), doc.clone(), doc.clone(), m.id.clone(), m.id.clone());
         let pdf = doc.clone();
         let xlsx = doc.clone();
+        let convert = doc.clone();
+        let (convertible, to_markdown) = self.entries.iter().find(|e| e.id == doc)
+            .map(|e| (&e.meta, e.meta.markdown))
+            .filter(|(m, _)| m.kind.is_doc() && m.folder.is_none() && !m.local() && !m.rel.is_empty())
+            .map_or((false, false), |(_, markdown)| (true, !markdown));
         let is_table = self.entries.iter().any(|e| e.id == m.id && e.meta.kind == crate::store::DocKind::Table);
         let new_window = doc.clone();
         let sub_doc = m.id.clone();
@@ -826,6 +831,15 @@ impl Workspace {
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, _, cx| w.toggle_pin(&pin, cx))),
             )
+            .child(
+                item("rm-convert", if to_markdown { "doc-md" } else { "doc" }, if to_markdown {
+                    crate::settings::tr("转换为 Markdown", "Convert to Markdown")
+                } else {
+                    crate::settings::tr("转换为 Quiet 文档", "Convert to a Quiet document")
+                }).disabled(!convertible)
+                    .on_hover(set_sub(false))
+                    .on_click(cx.listener(move |w, _, window, cx| w.ask_convert(&convert, to_markdown, window, cx))),
+            )
             .child(divider())
             .child(
                 item("rm-download", "export", crate::settings::text("下载"))
@@ -844,7 +858,7 @@ impl Workspace {
                     .on_hover(set_sub(false))
                     .on_click(cx.listener(move |w, _, _, cx| w.ask_delete(&del, cx))),
             );
-        // only the optional 新建子文档 row can come before 下载 (转换 to Markdown is not offered)
+        // only the optional 新建子文档 row can come before the fixed conversion row and 下载.
         let extra = usize::from(child);
         let menu_h = row_menu_height(ROW_ITEMS + extra, ROW_DIVIDERS);
         // From the "…" button: where `design::hang` put it (under the button, or above when there's no

@@ -521,7 +521,8 @@ impl TableView {
         if tid == self.table { return; }
         self.commit_edit(true, window, cx);
         let view = { let st = self.state.read(cx); st.doc.base.table(tid).and_then(|t| t.views.first().map(|v| v.id)).unwrap_or(0) };
-        if { let st = self.state.read(cx); st.doc.base.table(tid).is_none() } { return; }
+        let missing = { let st = self.state.read(cx); st.doc.base.table(tid).is_none() };
+        if missing { return; }
         self.table = tid;
         self.view = view;
         self.clear_selection();
@@ -534,7 +535,8 @@ impl TableView {
     pub(crate) fn show_view(&mut self, vid: ViewId, window: &mut Window, cx: &mut Context<Self>) {
         if vid == self.view { return; }
         self.commit_edit(true, window, cx);
-        if { let st = self.state.read(cx); st.doc.base.table(self.table).and_then(|t| t.view(vid)).is_none() } { return; }
+        let missing = { let st = self.state.read(cx); st.doc.base.table(self.table).and_then(|t| t.view(vid)).is_none() };
+        if missing { return; }
         self.view = vid;
         self.clear_selection();
         self.scroll = point(0., 0.);
@@ -638,7 +640,8 @@ impl TableView {
 
     /// Delete a table (not the last): the tab goes, and the first table shows.
     pub(crate) fn remove_table(&mut self, tid: TableId, window: &mut Window, cx: &mut Context<Self>) {
-        if { let st = self.state.read(cx); st.doc.base.tables.len() <= 1 } { return; }
+        let only_one = { let st = self.state.read(cx); st.doc.base.tables.len() <= 1 };
+        if only_one { return; }
         self.commit_edit(true, window, cx);
         self.edit(cx, |d| d.remove_table(tid));
         if self.table == tid {

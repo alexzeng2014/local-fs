@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 static FILE: OnceLock<Mutex<File>> = OnceLock::new();
-static OPENED: OnceLock<PathBuf> = OnceLock::new();
 
 /// `~/Library/Logs/quiet.md` on macOS, `%LOCALAPPDATA%\quiet.md\logs` on
 /// Windows; independent of where the program itself lives.
@@ -19,9 +18,6 @@ pub fn dir() -> PathBuf {
     let base = dirs::data_local_dir().map(|d| d.join("local-fs").join("logs"));
     base.unwrap_or_else(|| fdl_core::vfs::temp_dir().join("local-fs-logs"))
 }
-
-/// The file actually written (the temp fallback included).
-pub fn path() -> PathBuf { OPENED.get().cloned().unwrap_or_else(|| dir().join("local-fs.log")) }
 
 struct Logger;
 
@@ -43,7 +39,6 @@ pub fn init() {
         let big = std::fs::metadata(&p).is_ok_and(|m| m.len() > 1 << 20);
         if big { let _ = std::fs::rename(&p, dir.join("local-fs.old.log")); }
         let f = OpenOptions::new().create(true).append(true).open(&p)?;
-        let _ = OPENED.set(p);
         Ok(f)
     };
     if let Ok(f) = open(dir()).or_else(|_| open(fdl_core::vfs::temp_dir().join("local-fs-logs"))) { let _ = FILE.set(Mutex::new(f)); }
@@ -54,7 +49,7 @@ pub fn init() {
         default(info);
     }));
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
-    write(&format!("start Quiet {} ({exe})", env!("CARGO_PKG_VERSION")));
+    write(&format!("start local-fs {} ({exe})", env!("CARGO_PKG_VERSION")));
 }
 
 /// The panicking stack as raw return addresses and the binary's load address:
@@ -93,20 +88,4 @@ pub fn write(line: &str) {
     let secs = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let _ = writeln!(f, "[{secs}] {line}");
     let _ = f.flush();
-}
-
-/// A launch that cannot continue: logged, shown (Windows has no console),
-/// exit code 1.
-pub fn fatal(what: &str, err: &anyhow::Error) -> ! {
-    write(&format!("ERROR {what}: {err:#} (log: {})", path().display()));
-    #[cfg(target_os = "windows")]
-    {
-        let text = format!("{what}\n\n{err:#}\n\n日志 / Log: {}", path().display());
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        #[link(name = "user32")]
-        unsafe extern "system" { fn MessageBoxW(hwnd: *mut std::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32; }
-        // MB_OK | MB_ICONERROR
-        unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide("Quiet").as_ptr(), 0x10); }
-    }
-    std::process::exit(1)
 }

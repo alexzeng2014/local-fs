@@ -512,11 +512,7 @@ pub(crate) fn package_name(version: &str, platform: &str) -> String {
     else { format!("quiet-md-{version}-{platform}.zip") }
 }
 
-/// The release self-test's local server and download folder (`selftest.rs`).
-static REDIRECT: std::sync::OnceLock<(String, PathBuf)> = std::sync::OnceLock::new();
-pub(crate) fn redirect(url: String, dir: PathBuf) { let _ = REDIRECT.set((url, dir)); }
-
-fn override_url() -> Option<String> { REDIRECT.get().map(|r| r.0.clone()).or_else(|| std::env::var("QUIET_MD_UPDATE_URL").ok().filter(|u| !u.is_empty())) }
+fn override_url() -> Option<String> { std::env::var("QUIET_MD_UPDATE_URL").ok().filter(|u| !u.is_empty()) }
 
 fn public_key() -> Option<minisign_verify::PublicKey> {
     minisign_verify::PublicKey::decode(KEY.trim()).ok().or_else(|| minisign_verify::PublicKey::from_base64(KEY.trim()).ok())
@@ -589,7 +585,6 @@ pub(crate) fn signed(bytes: &[u8], signature: &str, name: &str, key: &minisign_v
 /// One folder for every copy (macOS, Windows and Linux alike): what one copy
 /// staged, the next launch reuses. Each version in a folder of its own.
 fn updates_dir() -> PathBuf {
-    if let Some((_, dir)) = REDIRECT.get() { return dir.clone() }
     let base = dirs::cache_dir().unwrap_or_else(fdl_core::vfs::temp_dir);
     if cfg!(target_os = "macos") { base.join("com.s1dashu.quietmd").join("updates") }
     else { base.join("local-fs").join("updates") }

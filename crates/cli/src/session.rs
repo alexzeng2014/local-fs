@@ -440,7 +440,9 @@ impl Session {
             if let Some(anchor) = arg(a, k) {
                 let id = blocks::resolve(doc, anchor)?;
                 if p == DropPlace::FirstChild {
-                    let b = blocks::find(doc, id).unwrap();
+                    let Some(b) = blocks::find(doc, id) else {
+                        return Err(fail("stale_ref", format!("block {anchor} is not in this document")).hint("look the block up again with blocks() or outline()"));
+                    };
                     if !(b.kind.nests() || matches!(b.kind, BlockKind::Quote | BlockKind::Callout { .. } | BlockKind::Column { .. })) {
                         return Err(fail("bad_place", format!("a {} block holds no children", blocks::kind_name(&b.kind))).hint("text, headings, lists, todos, quotes, callouts and columns do"));
                     }
@@ -697,7 +699,13 @@ impl Session {
     fn blocks(&mut self, a: &Value) -> R<Value> {
         let i = self.doc_arg(a)?;
         let doc = &self.docs[i].doc;
-        let within: Option<Vec<usize>> = match arg(a, "at") { Some(x) => Some(blocks::path_of(doc, blocks::resolve(doc, x)?).unwrap()), None => None };
+        let within: Option<Vec<usize>> = match arg(a, "at") {
+            Some(x) => {
+                let id = blocks::resolve(doc, x)?;
+                Some(blocks::path_of(doc, id).ok_or_else(|| fail("stale_ref", format!("block {x} is not in this document")).hint("look the block up again with blocks() or outline()"))?)
+            }
+            None => None,
+        };
         let kind = arg(a, "kind");
         let grep = arg(a, "grep").map(str::to_lowercase);
         let done = a.get("done").and_then(Value::as_bool);
@@ -809,17 +817,21 @@ impl Session {
         if text.is_none() && done.is_none() && kind.is_none() { return Err(fail("bad_args", "set needs text, done or kind")); }
         self.edit(i, |core| {
             if let Some(k) = kind {
-                let b = core.block(id).unwrap();
+                let b = core.block(id).ok_or_else(|| fail("stale_ref", "the block to set is not in this document"))?;
                 if !b.kind.has_text() { return Err(fail("bad_kind", format!("a {} block cannot be turned into another kind", blocks::kind_name(&b.kind)))); }
                 core.turn_into(&[id], k);
             }
             if let Some((raw, linked)) = &text {
-                let b = core.block_mut(id).unwrap();
+                let b = core.block_mut(id).ok_or_else(|| fail("stale_ref", "the block to set is not in this document"))?;
                 if !b.kind.has_text() { return Err(fail("bad_kind", format!("a {} block has no text of its own", blocks::kind_name(&b.kind)))); }
                 b.text = if matches!(b.kind, BlockKind::Code { .. }) { blocks::inline_text(raw, true) } else { linked.clone() };
             }
             if let Some(want) = done {
-                match &mut core.block_mut(id).unwrap().kind { BlockKind::Todo { done } => *done = want, k => return Err(fail("bad_kind", format!("only todos are done or not; this is a {}", blocks::kind_name(k)))) }
+                let b = core.block_mut(id).ok_or_else(|| fail("stale_ref", "the block to set is not in this document"))?;
+                match &mut b.kind {
+                    BlockKind::Todo { done } => *done = want,
+                    k => return Err(fail("bad_kind", format!("only todos are done or not; this is a {}", blocks::kind_name(k)))),
+                }
             }
             Ok(())
         })?;

@@ -335,6 +335,11 @@ fn main() {
         init_app(cx);
         #[cfg(not(target_family = "wasm"))]
         local_update::init(cx);
+        // The inherited Quiet updater and telemetry are disabled inside their
+        // modules; calling their entry points keeps those code paths compiled
+        // and checked instead of silently rotting behind the fork's updater.
+        crate::update::init(cx);
+        usage::init(cx);
         let quick_enabled = !scripted;
         start(existed, scripted, move || opening.join().unwrap_or_else(|e| std::panic::resume_unwind(e)), incoming, cx);
         cx.on_window_closed(move |cx, _| {

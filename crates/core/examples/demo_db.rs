@@ -15,7 +15,6 @@ struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 { self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); self.0 >> 33 }
     fn range(&mut self, lo: i64, hi: i64) -> i64 { lo + (self.next() as i64).rem_euclid(hi - lo + 1) }
-    fn pick<'a, T>(&mut self, v: &'a [T]) -> &'a T { &v[(self.next() as usize) % v.len()] }
     fn day(&mut self, from: i64, to: i64) -> i64 { START + self.range(from, to) * DAY + self.range(8, 19) * 3_600_000 }
 }
 
@@ -145,7 +144,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let p_stars = add(&mut doc, products, "评分", FieldType::Rating, FieldOpts { max: 5, ..Default::default() });
     let p_date = add(&mut doc, products, "上架日期", FieldType::Date, FieldOpts { date: fdl_core::table::DateFmt::Dash, ..Default::default() });
 
-    let cats = ["数码", "家居", "办公", "户外", "厨房"];
     let pnames = [
         "智能手环", "蓝牙耳机", "便携音箱", "机械键盘", "无线鼠标", "显示器支架", "移动电源", "USB-C 扩展坞", "摄像头", "蓝牙键盘", "降噪耳机", "智能台灯",
         "记忆棉枕", "香薰机", "收纳箱", "折叠衣架", "床头灯", "保温杯", "四件套", "置物架", "懒人沙发", "落地灯", "地毯", "空气净化器",
