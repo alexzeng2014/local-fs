@@ -1854,14 +1854,13 @@ const REPO: &str = "https://github.com/alexzeng2014/quiet-md-database";
 /// the button that shows it again. Labels stay short: the bar keeps 72pt for
 /// it at the narrowest sidebar, and a longer one ellipsizes rather than clips.
 pub(crate) fn update_pill(cx: &mut Context<Workspace>) -> Option<AnyElement> {
-    use crate::update::State;
-    let state = crate::update::state(cx);
-    let (label, tip) = match &state {
-        State::Ready(m, _) => (tr("更新", "Update").to_string(), crate::localized_format!("重启后更新到 {}，打开的文档会先保存", "Restart into {}; open documents are saved first", m.version)),
-        State::Installing(m) => (tr("即将更新", "Updating").to_string(), crate::localized_format!("Quiet 退出后安装 {}", "{} installs when Quiet quits", m.version)),
+    use crate::local_update::State;
+    let state = crate::local_update::state(cx);
+    let (label, tip, busy) = match &state {
+        State::Ready { version, .. } => (tr("更新", "Update").to_string(), format!("{} {version}", tr("重启后更新到", "Restart into")), false),
+        State::Installing { version, .. } => (tr("即将更新", "Updating").to_string(), format!("{} {version}", tr("退出后完成更新到", "Finishes updating to")), true),
         _ => return None,
     };
-    let busy = matches!(state, State::Installing(_));
     Some(div().id("update-pill").no_drag().flex_shrink_1().min_w_0().h(px(24.)).px(px(10.)).relative().overflow_hidden().flex().items_center().justify_center().rounded_full()
         .text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 4.)).font_weight(FontWeight::MEDIUM)
         .when(!busy, |d| d.cursor_pointer().bg(crate::design::color::primary()).text_color(crate::design::color::primary_foreground()).hover(|s| s.opacity(0.9)))
@@ -1869,21 +1868,31 @@ pub(crate) fn update_pill(cx: &mut Context<Workspace>) -> Option<AnyElement> {
         .child(div().relative().min_w_0().truncate().child(label))
         .children(crate::devtools::anchor_probe("update-pill"))
         .tip(&tip, None)
-        .on_click(move |_, _, cx| if let State::Ready(..) = &state { crate::update::install(cx) })
+        .on_click(move |_, _, cx| if matches!(state, State::Ready { .. }) { crate::local_update::install(cx) })
         .into_any_element())
 }
 
 /// 软件更新: where the updater stands and the one next step.
 #[cfg(not(target_family = "wasm"))]
 fn update_row(cx: &mut Context<Workspace>) -> Div {
-    let state = crate::local_update::state(cx);
-    let detail = match &state {
-        crate::local_update::State::Ready { release, .. } => Some(
-            format!("{} local-fs.{release}", tr("新版本已下载，下次启动自动更新：", "A new version is downloaded; the next launch updates automatically:")).into(),
+    use crate::local_update::State;
+    match crate::local_update::state(cx) {
+        State::Ready { version, .. } => row(
+            format!("{version} {}", tr("已准备好", "is ready")),
+            desc(tr("重启后完成更新，打开的文档会先保存。", "The app restarts to finish; open documents are saved first.")),
+            button("update-install", tr("重启以更新", "Restart to Update")).on_click(|_, _, cx| crate::local_update::install(cx)),
         ),
-        crate::local_update::State::Idle => None,
-    };
-    row(tr("软件更新", "Software update"), detail, div())
+        State::Installing { version, .. } => row(
+            format!("{} {version}…", tr("正在更新到", "Updating to")),
+            desc(tr("退出后完成，打开的文档会先保存。", "It finishes as local-fs quits; open documents are saved first.")),
+            div(),
+        ),
+        State::Idle => row(
+            tr("软件更新", "Software update"),
+            desc(tr("启动后和每隔 12 小时自动向 GitHub 检查；有新版本会下载并在这里提醒。", "Checked on launch and every 12 hours on GitHub; a newer version downloads and is offered here.")),
+            div(),
+        ),
+    }
 }
 
 #[cfg(target_family = "wasm")]
