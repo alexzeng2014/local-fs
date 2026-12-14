@@ -1846,7 +1846,7 @@ impl Workspace {
 }
 
 /// 关于 › 项目主页: the source repository, opened in the 打开链接 browser.
-const REPO: &str = "https://github.com/alexzeng2014/quiet-md-database";
+const REPO: &str = "https://github.com/alexzeng2014/local-fs";
 
 /// The 更新 pill in the window's header, only once a new version has
 /// downloaded and verified in the background (update.rs): one click restarts
